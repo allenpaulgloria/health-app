@@ -1,0 +1,49 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:health_app/data/db/app_database.dart';
+import 'package:health_app/main.dart';
+import 'package:health_app/providers/app_providers.dart';
+import 'package:sqflite_common_ffi/sqflite_ffi.dart';
+
+void main() {
+  setUpAll(() {
+    sqfliteFfiInit();
+    databaseFactory = databaseFactoryFfi;
+  });
+
+  testWidgets('VitalLog shell renders all 5 navigation tabs', (tester) async {
+    final testDb = AppDatabase(
+      customOpener: () async => databaseFactoryFfi.openDatabase(
+        inMemoryDatabasePath,
+        options: OpenDatabaseOptions(
+          version: 1,
+          onConfigure: (db) => db.execute('PRAGMA foreign_keys = ON'),
+          onCreate: (db, _) => AppDatabase.createSchema(db),
+        ),
+      ),
+    );
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          databaseProvider.overrideWithValue(testDb),
+        ],
+        child: const VitalLogApp(),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('VitalLog'), findsOneWidget);
+    expect(find.text('Today'), findsOneWidget);
+    expect(find.text('Food'), findsOneWidget);
+    expect(find.text('Fasting'), findsOneWidget);
+    expect(find.text('Timer'), findsOneWidget);
+    expect(find.text('Weight'), findsOneWidget);
+
+    await tester.tap(find.text('Timer'));
+    await tester.pumpAndSettle();
+    expect(find.text('Interval Workouts'), findsOneWidget);
+
+    await testDb.close();
+  });
+}

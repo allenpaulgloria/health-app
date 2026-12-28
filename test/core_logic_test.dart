@@ -1,0 +1,244 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:health_app/core/utils/formatters.dart';
+import 'package:health_app/data/db/app_database.dart';
+import 'package:health_app/data/models/models.dart';
+import 'package:health_app/features/timer/interval_timer_engine.dart';
+import 'package:health_app/services/gemini_nutrition_service.dart';
+import 'package:sqflite_common_ffi/sqflite_ffi.dart';
+
+void main() {
+  setUpAll(() {
+    sqfliteFfiInit();
+    databaseFactory = databaseFactoryFfi;
+  });
+
+  group('IntervalTimerEngine', () {
+    test('compiles prep, ordered named exercises across rounds, and cooldown', () {
+      final plan = WorkoutPlan(
+        name: 'Test Circuit',
+        prepSeconds: 10,
+        cooldownSeconds: 30,
+        rounds: 2,
+        restBetweenRoundsSeconds: 20,
+        updatedAt: DateTime(2026, 1, 1),
+        exercises: const [
+          WorkoutExercise(sortOrder: 0, name: 'Push-Ups', workSeconds: 40, restSeconds: 15),
+          WorkoutExercise(sortOrder: 1, name: 'Squats', workSeconds: 35, restSeconds: 10),
+        ],
+      );
+
+      final engine = IntervalTimerEngine(plan);
+      // Expected sequence:
+      // Prep(10) -> Push-Ups(40) -> Rest(15) -> Squats(35) -> RoundRest(20)
+      // -> Push-Ups(40) -> Rest(15) -> Squats(35) -> Cooldown(30)
+      expect(engine.steps.length, 9);
+      expect(engine.steps[0].phase, TimerPhase.prep);
+      expect(engine.steps[1].title, 'Push-Ups');
+      expect(engine.steps[2].phase, TimerPhase.rest);
+      expect(engine.steps[2].nextExerciseName, 'Squats');
+      expect(engine.steps[3].title, 'Squats');
+      expect(engine.steps[4].phase, TimerPhase.roundRest);
+      expect(engine.steps[5].title, 'Push-Ups');
+      expect(engine.steps[8].phase, TimerPhase.cooldown);
+      expect(engine.totalDurationSeconds, 10 + 40 + 15 + 35 + 20 + 40 + 15 + 35 + 30);
+      expect(plan.totalDurationSeconds, engine.totalDurationSeconds);
+
+      // Tick through entire workout
+      int ticks = 0;
+      while (!engine.isCompleted && ticks < 500) {
+        engine.tick();
+        ticks++;
+      }
+      expect(engine.isCompleted, isTrue);
+      expect(ticks, engine.totalDurationSeconds);
+    });
+
+    test('omits zero-second prep, rest, and cooldown cleanly', () {
+      final plan = WorkoutPlan(
+        name: 'Back-to-Back',
+        prepSeconds: 0,
+        cooldownSeconds: 0,
+        rounds: 1,
+        updatedAt: DateTime(2026, 1, 1),
+        exercises: const [
+          WorkoutExercise(sortOrder: 0, name: 'Plank', workSeconds: 30, restSeconds: 0),
+          WorkoutExercise(sortOrder: 1, name: 'Lunges', workSeconds: 30, restSeconds: 0),
+        ],
+      );
+      final engine = IntervalTimerEngine(plan);
+      expect(engine.steps.length, 2);
+      expect(engine.steps[0].title, 'Plank');
+      expect(engine.steps[1].title, 'Lunges');
+    });
+  });
+
+  group('WeightAnalytics & FastingStats', () {
+    test('computes moving average and kg/lbs conversions accurately', () {
+      final logs = [
+        WeightLog(weightKg: 80.0, loggedAt: DateTime(2026, 1, 1)),
+        WeightLog(weightKg: 79.0, loggedAt: DateTime(2026, 1, 3)),
+        WeightLog(weightKg: 78.0, loggedAt: DateTime(2026, 1, 5)),
+      ];
+      final trend = WeightAnalytics.computeMovingAverage(logs);
+      expect(trend.length, 3);
+      expect(trend.last.movingAverageKg, closeTo(79.0, 0.001));
+      expect(WeightAnalytics.deltaOverDays(logs, 7), closeTo(-2.0, 0.001));
+
+      final lbs = logs.first.displayWeight(WeightUnit.lbs);
+      expect(WeightLog.toKg(lbs, WeightUnit.lbs), closeTo(80.0, 0.001));
+    });
+
+    test('computes fasting streak and averages', () {
+      final sessions = [
+        FastSession(
+          startTime: DateTime(2026, 1, 1, 20),
+          endTime: DateTime(2026, 1, 2, 10), // 14h (missed 16h)
+          targetHours: 16,
+        ),
+        FastSession(
+          startTime: DateTime(2026, 1, 2, 20),
+          endTime: DateTime(2026, 1, 3, 13), // 17h (met)
+          targetHours: 16,
+        ),
+        FastSession(
+          startTime: DateTime(2026, 1, 3, 20),
+          endTime: DateTime(2026, 1, 4, 14), // 18h (met)
+          targetHours: 16,
+        ),
+      ];
+      final stats = FastingStats.compute(sessions);
+      expect(stats.completedCount, 3);
+      expect(stats.goalMetCount, 2);
+      expect(stats.currentStreak, 2);
+      expect(stats.longestDuration, const Duration(hours: 18));
+    });
+  });
+
+  group('GeminiNutritionService parsing', () {
+    test('extracts structured items from Interactions v1 steps response', () {
+      final apiResponse = {
+        'steps': [
+          {
+            'type': 'model_output',
+            'content': [
+              {
+                'type': 'text',
+                'text': '''```json
+{
+  "items": [
+    {"name": "Garlic Rice", "serving_unit": "1 cup", "calories": 265, "protein": 4.8, "carbs": 45.0, "fat": 7.0},
+    {"name": "Boiled Eggs", "serving_unit": "2 large", "calories": 156, "protein": 12.6, "carbs": 1.2, "fat": 10.6}
+  ]
+}
+```''',
+              }
+            ],
+          }
+        ],
+      };
+
+      final text = GeminiNutritionService.extractResponseText(apiResponse);
+      expect(text, isNotNull);
+      final items = GeminiNutritionService.parseEstimatedItemsJson(text!);
+      expect(items.length, 2);
+      expect(items.first.name, 'Garlic Rice');
+      expect(items.last.calories, 156);
+    });
+  });
+
+  group('AppDatabase full backup & restore round-trip', () {
+    test('preserves all raw data across export and restore', () async {
+      Future<AppDatabase> openMemDb() async {
+        final db = AppDatabase(
+          customOpener: () async {
+            final d = await databaseFactoryFfi.openDatabase(
+              inMemoryDatabasePath,
+              options: OpenDatabaseOptions(
+                version: 1,
+                onConfigure: (db) => db.execute('PRAGMA foreign_keys = ON'),
+                onCreate: (db, _) => AppDatabase.createSchema(db),
+              ),
+            );
+            return d;
+          },
+        );
+        return db;
+      }
+
+      final db1 = await openMemDb();
+      await db1.saveSettings(const AppSettings(dailyCalories: 2350, dailyProtein: 165));
+      final foodId = await db1.upsertFood(
+        const FoodItem(
+          name: 'Chicken Adobo',
+          brand: 'Homemade',
+          servingUnit: '1 bowl',
+          calories: 320,
+          protein: 28,
+          carbs: 6,
+          fat: 20,
+          source: 'custom',
+        ),
+      );
+      await db1.insertFoodLog(
+        FoodLog(
+          date: '2026-12-28',
+          mealType: MealType.lunch,
+          foodId: foodId,
+          foodName: 'Chicken Adobo',
+          servings: 1.5,
+          calories: 480,
+          protein: 42,
+          carbs: 9,
+          fat: 30,
+          loggedAt: DateTime(2026, 12, 28, 12, 30),
+        ),
+      );
+      await db1.insertFastSession(
+        FastSession(
+          startTime: DateTime(2026, 12, 27, 20),
+          endTime: DateTime(2026, 12, 28, 12),
+          targetHours: 16,
+        ),
+      );
+      await db1.saveWorkoutPlan(
+        WorkoutPlan(
+          name: 'Custom HIIT',
+          prepSeconds: 15,
+          cooldownSeconds: 45,
+          rounds: 3,
+          updatedAt: DateTime(2026, 12, 28),
+          exercises: const [
+            WorkoutExercise(sortOrder: 0, name: 'Burpees', workSeconds: 30, restSeconds: 15),
+            WorkoutExercise(sortOrder: 1, name: 'Plank', workSeconds: 45, restSeconds: 15),
+          ],
+        ),
+      );
+      await db1.upsertWeightLog(
+        WeightLog(weightKg: 74.2, loggedAt: DateTime(2026, 12, 28, 7), note: 'Morning'),
+      );
+
+      final snapshot = await db1.exportFullSnapshot();
+      await db1.close();
+
+      final db2 = await openMemDb();
+      await db2.restoreFullSnapshot(snapshot);
+
+      final settings = await db2.getSettings();
+      final logs = await db2.getFoodLogsForDate('2026-12-28');
+      final fasts = await db2.getFastSessions();
+      final workouts = await db2.getWorkouts();
+      final weights = await db2.getWeightLogs();
+
+      expect(settings.dailyCalories, 2350);
+      expect(logs.length, 1);
+      expect(logs.first.calories, 480);
+      expect(fasts.length, 1);
+      expect(workouts.length, 1);
+      expect(workouts.first.exercises.map((e) => e.name).toList(), ['Burpees', 'Plank']);
+      expect(weights.length, 1);
+      expect(weights.first.weightKg, 74.2);
+
+      await db2.close();
+    });
+  });
+}

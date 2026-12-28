@@ -1,0 +1,685 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../core/utils/formatters.dart';
+import '../../data/models/models.dart';
+import '../../providers/app_providers.dart';
+import '../../services/backup_service.dart';
+import '../../services/gemini_nutrition_service.dart';
+
+class SettingsScreen extends ConsumerStatefulWidget {
+  const SettingsScreen({super.key});
+
+  @override
+  ConsumerState<SettingsScreen> createState() => _SettingsScreenState();
+}
+
+class _SettingsScreenState extends ConsumerState<SettingsScreen> {
+  final _calCtrl = TextEditingController();
+  final _proteinCtrl = TextEditingController();
+  final _carbsCtrl = TextEditingController();
+  final _fatCtrl = TextEditingController();
+  final _goalWeightCtrl = TextEditingController();
+  final _apiKeyCtrl = TextEditingController();
+
+  bool _loadedFields = false;
+  bool _hasSavedApiKey = false;
+  bool _obscureApiKey = true;
+  bool _busyBackup = false;
+  String? _googleEmail;
+
+  @override
+  void initState() {
+    super.initState();
+    _initAsyncState();
+  }
+
+  Future<void> _initAsyncState() async {
+    final gemini = ref.read(geminiNutritionProvider);
+    final key = await gemini.getApiKey();
+    final backup = ref.read(backupServiceProvider);
+    await backup.initializeGoogleSignIn();
+    if (!mounted) return;
+    setState(() {
+      _hasSavedApiKey = key != null && key.isNotEmpty;
+      if (_hasSavedApiKey) _apiKeyCtrl.text = key!;
+      _googleEmail = backup.currentUser?.email;
+    });
+  }
+
+  @override
+  void dispose() {
+    _calCtrl.dispose();
+    _proteinCtrl.dispose();
+    _carbsCtrl.dispose();
+    _fatCtrl.dispose();
+    _goalWeightCtrl.dispose();
+    _apiKeyCtrl.dispose();
+    super.dispose();
+  }
+
+  void _populateFields(AppSettings s) {
+    if (_loadedFields) return;
+    _loadedFields = true;
+    _calCtrl.text = s.dailyCalories.toString();
+    _proteinCtrl.text = s.dailyProtein.round().toString();
+    _carbsCtrl.text = s.dailyCarbs.round().toString();
+    _fatCtrl.text = s.dailyFat.round().toString();
+    if (s.goalWeightKg != null) {
+      final displayed = s.weightUnit == WeightUnit.lbs
+          ? s.goalWeightKg! * 2.2046226218
+          : s.goalWeightKg!;
+      _goalWeightCtrl.text = displayed.toStringAsFixed(1);
+    }
+  }
+
+  void _showSnack(String msg, {bool isError = false}) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(msg),
+        backgroundColor: isError ? Theme.of(context).colorScheme.error : null,
+      ),
+    );
+  }
+
+  Future<void> _saveGoals(AppSettings current) async {
+    final cals = int.tryParse(_calCtrl.text.trim()) ?? current.dailyCalories;
+    final protein = double.tryParse(_proteinCtrl.text.trim()) ?? current.dailyProtein;
+    final carbs = double.tryParse(_carbsCtrl.text.trim()) ?? current.dailyCarbs;
+    final fat = double.tryParse(_fatCtrl.text.trim()) ?? current.dailyFat;
+    final goalRaw = double.tryParse(_goalWeightCtrl.text.trim());
+    final goalKg = goalRaw != null
+        ? WeightLog.toKg(goalRaw, current.weightUnit)
+        : null;
+
+    await ref.read(settingsProvider.notifier).updateSettings(
+          current.copyWith(
+            dailyCalories: cals.clamp(500, 15000),
+            dailyProtein: protein.clamp(10, 1000),
+            dailyCarbs: carbs.clamp(0, 1500),
+            dailyFat: fat.clamp(10, 500),
+            goalWeightKg: goalKg,
+            clearGoalWeight: goalKg == null,
+          ),
+        );
+    _showSnack('Daily targets saved');
+  }
+
+  Future<void> _saveApiKey() async {
+    final gemini = ref.read(geminiNutritionProvider);
+    final raw = _apiKeyCtrl.text.trim();
+    await gemini.saveApiKey(raw);
+    if (!mounted) return;
+    setState(() => _hasSavedApiKey = raw.isNotEmpty);
+    _showSnack(
+      raw.isNotEmpty
+          ? 'Gemini API key saved securely on-device'
+          : 'Gemini API key cleared',
+    );
+  }
+
+  Future<void> _signInGoogle() async {
+    setState(() => _busyBackup = true);
+    try {
+      final backup = ref.read(backupServiceProvider);
+      final account = await backup.signInGoogle();
+      if (!mounted) return;
+      setState(() => _googleEmail = account?.email);
+      _showSnack('Signed in as ${account?.email ?? "Google user"}');
+    } catch (e) {
+      _showSnack(
+        'Google Sign-In failed. Ensure Android OAuth Client ID is configured in Google Cloud Console. ($e)',
+        isError: true,
+      );
+    } finally {
+      if (mounted) setState(() => _busyBackup = false);
+    }
+  }
+
+  Future<void> _signOutGoogle() async {
+    final backup = ref.read(backupServiceProvider);
+    await backup.signOutGoogle();
+    if (!mounted) return;
+    setState(() => _googleEmail = null);
+    _showSnack('Signed out of Google Drive');
+  }
+
+  Future<void> _backupToDrive() async {
+    setState(() => _busyBackup = true);
+    try {
+      final backup = ref.read(backupServiceProvider);
+      final entry = await backup.backupToGoogleDrive();
+      ref.invalidate(settingsProvider);
+      _showSnack('Backed up to "${BackupService.driveFolderName}/${entry.name}"');
+    } catch (e) {
+      _showSnack('Google Drive backup failed: $e', isError: true);
+    } finally {
+      if (mounted) setState(() => _busyBackup = false);
+    }
+  }
+
+  Future<void> _restoreFromDrive() async {
+    setState(() => _busyBackup = true);
+    try {
+      final backup = ref.read(backupServiceProvider);
+      final entries = await backup.listDriveBackups();
+      if (!mounted) return;
+      setState(() => _busyBackup = false);
+
+      if (entries.isEmpty) {
+        _showSnack('No backups found in "${BackupService.driveFolderName}" yet.');
+        return;
+      }
+
+      final chosen = await showModalBottomSheet<DriveBackupEntry>(
+        context: context,
+        showDragHandle: true,
+        builder: (ctx) => SafeArea(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 4, 20, 12),
+                child: Text(
+                  'Choose a Drive Backup to Restore',
+                  style: Theme.of(ctx)
+                      .textTheme
+                      .titleMedium
+                      ?.copyWith(fontWeight: FontWeight.w700),
+                ),
+              ),
+              Flexible(
+                child: ListView.builder(
+                  shrinkWrap: true,
+                  itemCount: entries.length,
+                  itemBuilder: (_, idx) {
+                    final e = entries[idx];
+                    final kb = (e.sizeBytes / 1024).toStringAsFixed(1);
+                    return ListTile(
+                      leading: const Icon(Icons.restore_rounded),
+                      title: Text(e.name),
+                      subtitle: Text(
+                        '${e.modifiedTime != null ? VitalFormatters.dateTimeShort(e.modifiedTime!) : "Unknown date"} • $kb KB',
+                      ),
+                      onTap: () => Navigator.pop(ctx, e),
+                    );
+                  },
+                ),
+              ),
+              const SizedBox(height: 12),
+            ],
+          ),
+        ),
+      );
+      if (chosen == null || !mounted) return;
+
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Restore this backup?'),
+          content: Text(
+            'This replaces your current local data with "${chosen.name}". '
+            'A local safety copy of your current database will be saved first.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Restore'),
+            ),
+          ],
+        ),
+      );
+      if (confirmed != true) return;
+
+      setState(() => _busyBackup = true);
+      await backup.restoreFromDriveBackup(chosen.fileId);
+      invalidateAllAppProviders(ref);
+      _loadedFields = false;
+      _showSnack('Restored successfully from Google Drive');
+    } catch (e) {
+      _showSnack('Restore failed: $e', isError: true);
+    } finally {
+      if (mounted) setState(() => _busyBackup = false);
+    }
+  }
+
+  Future<void> _exportLocal() async {
+    setState(() => _busyBackup = true);
+    try {
+      final backup = ref.read(backupServiceProvider);
+      final file = await backup.exportAndShareLocalBackup();
+      _showSnack('Exported local backup: ${file.uri.pathSegments.last}');
+    } catch (e) {
+      _showSnack('Local export failed: $e', isError: true);
+    } finally {
+      if (mounted) setState(() => _busyBackup = false);
+    }
+  }
+
+  Future<void> _importLocal() async {
+    setState(() => _busyBackup = true);
+    try {
+      final backup = ref.read(backupServiceProvider);
+      final restored = await backup.importFromLocalFile();
+      if (restored) {
+        invalidateAllAppProviders(ref);
+        _loadedFields = false;
+        _showSnack('Restored from local backup file');
+      }
+    } catch (e) {
+      _showSnack('Local import failed: $e', isError: true);
+    } finally {
+      if (mounted) setState(() => _busyBackup = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final settings = ref.watch(settingsProvider).valueOrNull ?? const AppSettings();
+    _populateFields(settings);
+
+    return Scaffold(
+      appBar: AppBar(title: const Text('Settings & Backup')),
+      body: ListView(
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 36),
+        children: [
+          // ---- Theme & Units ----
+          _SectionTitle('Appearance & Preferences'),
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('Theme', style: theme.textTheme.labelLarge),
+                  const SizedBox(height: 8),
+                  SegmentedButton<ThemeMode>(
+                    segments: const [
+                      ButtonSegment(
+                        value: ThemeMode.system,
+                        label: Text('System'),
+                        icon: Icon(Icons.brightness_auto_rounded, size: 18),
+                      ),
+                      ButtonSegment(
+                        value: ThemeMode.light,
+                        label: Text('Light'),
+                        icon: Icon(Icons.light_mode_rounded, size: 18),
+                      ),
+                      ButtonSegment(
+                        value: ThemeMode.dark,
+                        label: Text('Dark'),
+                        icon: Icon(Icons.dark_mode_rounded, size: 18),
+                      ),
+                    ],
+                    selected: {settings.themeMode},
+                    onSelectionChanged: (sel) {
+                      ref.read(settingsProvider.notifier).updateSettings(
+                            settings.copyWith(themeMode: sel.first),
+                          );
+                    },
+                  ),
+                  const SizedBox(height: 16),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Text('Weight Unit', style: theme.textTheme.labelLarge),
+                      SegmentedButton<WeightUnit>(
+                        segments: const [
+                          ButtonSegment(value: WeightUnit.kg, label: Text('kg')),
+                          ButtonSegment(value: WeightUnit.lbs, label: Text('lbs')),
+                        ],
+                        selected: {settings.weightUnit},
+                        onSelectionChanged: (sel) {
+                          final nextUnit = sel.first;
+                          if (settings.goalWeightKg != null) {
+                            final displayed = nextUnit == WeightUnit.lbs
+                                ? settings.goalWeightKg! * 2.2046226218
+                                : settings.goalWeightKg!;
+                            _goalWeightCtrl.text = displayed.toStringAsFixed(1);
+                          }
+                          ref.read(settingsProvider.notifier).updateSettings(
+                                settings.copyWith(weightUnit: nextUnit),
+                              );
+                        },
+                      ),
+                    ],
+                  ),
+                  const Divider(height: 24),
+                  SwitchListTile.adaptive(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('Interval Timer Sound Cues'),
+                    subtitle: const Text('3-2-1 countdown beeps & phase chimes'),
+                    value: settings.soundCuesEnabled,
+                    onChanged: (v) => ref
+                        .read(settingsProvider.notifier)
+                        .updateSettings(settings.copyWith(soundCuesEnabled: v)),
+                  ),
+                  SwitchListTile.adaptive(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('Voice Exercise Announcements (TTS)'),
+                    subtitle: const Text('Speaks each exercise name & rest cues'),
+                    value: settings.ttsEnabled,
+                    onChanged: (v) => ref
+                        .read(settingsProvider.notifier)
+                        .updateSettings(settings.copyWith(ttsEnabled: v)),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 18),
+
+          // ---- Daily Targets ----
+          _SectionTitle('Daily Macro & Weight Targets'),
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: TextField(
+                          controller: _calCtrl,
+                          keyboardType: TextInputType.number,
+                          decoration: const InputDecoration(
+                            labelText: 'Calories (kcal)',
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: TextField(
+                          controller: _goalWeightCtrl,
+                          keyboardType: const TextInputType.numberWithOptions(
+                            decimal: true,
+                          ),
+                          decoration: InputDecoration(
+                            labelText: 'Goal Weight (${settings.weightUnit.name})',
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: TextField(
+                          controller: _proteinCtrl,
+                          keyboardType: TextInputType.number,
+                          decoration: const InputDecoration(labelText: 'Protein (g)'),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: TextField(
+                          controller: _carbsCtrl,
+                          keyboardType: TextInputType.number,
+                          decoration: const InputDecoration(labelText: 'Carbs (g)'),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: TextField(
+                          controller: _fatCtrl,
+                          keyboardType: TextInputType.number,
+                          decoration: const InputDecoration(labelText: 'Fat (g)'),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 14),
+                  SizedBox(
+                    width: double.infinity,
+                    child: FilledButton(
+                      onPressed: () => _saveGoals(settings),
+                      child: const Text('Save Targets'),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 18),
+
+          // ---- AI Nutrition Assistant ----
+          _SectionTitle('AI Nutrition Assistant (Optional)'),
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Enter your own Google AI Studio Gemini API key to estimate calories & macros from meal descriptions, meal photos, or Nutrition Facts labels when online. Stored encrypted on-device and never uploaded to Drive backups.',
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: scheme.onSurfaceVariant,
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: _apiKeyCtrl,
+                    obscureText: _obscureApiKey,
+                    decoration: InputDecoration(
+                      labelText: 'Gemini API Key',
+                      hintText: 'AIza...',
+                      suffixIcon: IconButton(
+                        icon: Icon(
+                          _obscureApiKey
+                              ? Icons.visibility_outlined
+                              : Icons.visibility_off_outlined,
+                        ),
+                        onPressed: () =>
+                            setState(() => _obscureApiKey = !_obscureApiKey),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  DropdownButtonFormField<String>(
+                    initialValue: GeminiNutritionService.supportedModels
+                            .contains(settings.geminiModel)
+                        ? settings.geminiModel
+                        : GeminiNutritionService.defaultModel,
+                    decoration: const InputDecoration(labelText: 'Gemini Model'),
+                    items: GeminiNutritionService.supportedModels
+                        .map(
+                          (m) => DropdownMenuItem(value: m, child: Text(m)),
+                        )
+                        .toList(),
+                    onChanged: (val) {
+                      if (val != null) {
+                        ref.read(settingsProvider.notifier).updateSettings(
+                              settings.copyWith(geminiModel: val),
+                            );
+                      }
+                    },
+                  ),
+                  const SizedBox(height: 12),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: FilledButton.icon(
+                          onPressed: _saveApiKey,
+                          icon: const Icon(Icons.key_rounded, size: 18),
+                          label: Text(_hasSavedApiKey ? 'Update Key' : 'Save Key'),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 18),
+
+          // ---- Backup & Restore (Google Drive + Local) ----
+          _SectionTitle('Google Drive & Local Backup'),
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Icon(Icons.add_to_drive_rounded, color: scheme.primary),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              _googleEmail ?? 'Not connected to Google Drive',
+                              style: theme.textTheme.titleSmall?.copyWith(
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                            Text(
+                              'Folder: "${BackupService.driveFolderName}" (drive.file scope)',
+                              style: theme.textTheme.bodySmall?.copyWith(
+                                color: scheme.onSurfaceVariant,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      if (_googleEmail == null)
+                        FilledButton.tonal(
+                          onPressed: _busyBackup ? null : _signInGoogle,
+                          child: const Text('Sign In'),
+                        )
+                      else
+                        TextButton(
+                          onPressed: _busyBackup ? null : _signOutGoogle,
+                          child: const Text('Sign Out'),
+                        ),
+                    ],
+                  ),
+                  if (settings.lastBackupAt != null) ...[
+                    const SizedBox(height: 8),
+                    Text(
+                      'Last Drive backup: ${VitalFormatters.dateTimeShort(settings.lastBackupAt!)}',
+                      style: theme.textTheme.labelMedium?.copyWith(
+                        color: scheme.primary,
+                      ),
+                    ),
+                  ],
+                  const SizedBox(height: 12),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: FilledButton.icon(
+                          onPressed: (_busyBackup || _googleEmail == null)
+                              ? null
+                              : _backupToDrive,
+                          icon: const Icon(Icons.cloud_upload_rounded, size: 18),
+                          label: const Text('Backup Now'),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          onPressed: (_busyBackup || _googleEmail == null)
+                              ? null
+                              : _restoreFromDrive,
+                          icon: const Icon(Icons.cloud_download_rounded, size: 18),
+                          label: const Text('Restore'),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  SwitchListTile.adaptive(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('Daily Auto-Backup on Wi-Fi'),
+                    subtitle: const Text(
+                      'Uploads a snapshot once per day on Wi-Fi when battery is healthy',
+                    ),
+                    value: settings.autoBackupWifi,
+                    onChanged: _googleEmail == null
+                        ? null
+                        : (v) async {
+                            await ref
+                                .read(backupServiceProvider)
+                                .configureAutoBackup(v);
+                            await ref
+                                .read(settingsProvider.notifier)
+                                .updateSettings(
+                                  settings.copyWith(autoBackupWifi: v),
+                                );
+                          },
+                  ),
+                  const Divider(height: 24),
+                  Text(
+                    'Local File Export / Import (100% Offline)',
+                    style: theme.textTheme.titleSmall?.copyWith(
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    'Exports all raw food logs, fasts, workouts, and weight entries as a portable JSON file.',
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: scheme.onSurfaceVariant,
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          onPressed: _busyBackup ? null : _exportLocal,
+                          icon: const Icon(Icons.ios_share_rounded, size: 18),
+                          label: const Text('Export JSON'),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          onPressed: _busyBackup ? null : _importLocal,
+                          icon: const Icon(Icons.file_open_outlined, size: 18),
+                          label: const Text('Import JSON'),
+                        ),
+                      ),
+                    ],
+                  ),
+                  if (_busyBackup) ...[
+                    const SizedBox(height: 12),
+                    const LinearProgressIndicator(),
+                  ],
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _SectionTitle extends StatelessWidget {
+  final String text;
+  const _SectionTitle(this.text);
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(left: 4, bottom: 8),
+      child: Text(
+        text,
+        style: Theme.of(context).textTheme.titleSmall?.copyWith(
+              fontWeight: FontWeight.w700,
+              color: Theme.of(context).colorScheme.primary,
+            ),
+      ),
+    );
+  }
+}
