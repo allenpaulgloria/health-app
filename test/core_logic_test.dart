@@ -111,6 +111,13 @@ void main() {
       expect(stats.goalMetCount, 2);
       expect(stats.currentStreak, 2);
       expect(stats.longestDuration, const Duration(hours: 18));
+
+      final active = FastSession(
+        startTime: DateTime(2026, 1, 5, 20),
+        targetHours: 16,
+      );
+      expect(active.reachedGoalAt(DateTime(2026, 1, 6, 11, 59)), isFalse);
+      expect(active.reachedGoalAt(DateTime(2026, 1, 6, 12, 0)), isTrue);
     });
   });
 

@@ -26,13 +26,21 @@ class FoodScreen extends ConsumerWidget {
       ),
     );
     if (added == true && context.mounted) {
+      final now = DateTime.now();
       final activeFast = ref.read(activeFastProvider);
       final isToday =
-          VitalFormatters.dateKey(date) == VitalFormatters.dateKey(DateTime.now());
-      if (activeFast != null && isToday) {
-        ScaffoldMessenger.of(context).showSnackBar(
+          VitalFormatters.dateKey(date) == VitalFormatters.dateKey(now);
+      if (activeFast != null && isToday && activeFast.reachedGoalAt(now)) {
+        final messenger = ScaffoldMessenger.of(context);
+        messenger.clearSnackBars();
+        messenger.showSnackBar(
           SnackBar(
-            content: const Text('You have an active fast running.'),
+            persist: false,
+            behavior: SnackBarBehavior.floating,
+            duration: const Duration(seconds: 5),
+            content: Text(
+              'Your ${activeFast.targetHours.toStringAsFixed(0)}h fast is complete.',
+            ),
             action: SnackBarAction(
               label: 'End Fast',
               onPressed: () {
