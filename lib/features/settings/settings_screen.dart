@@ -599,22 +599,25 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   const SizedBox(height: 8),
                   SwitchListTile.adaptive(
                     contentPadding: EdgeInsets.zero,
-                    title: const Text('Daily Auto-Backup on Wi-Fi'),
+                    title: const Text('Daily Auto-Backup'),
                     subtitle: const Text(
-                      'Uploads a snapshot once per day on Wi-Fi when battery is healthy',
+                      'Automatically uploads a Drive snapshot once every 24h when signed in',
                     ),
                     value: settings.autoBackupWifi,
                     onChanged: _googleEmail == null
                         ? null
                         : (v) async {
                             await ref
-                                .read(backupServiceProvider)
-                                .configureAutoBackup(v);
-                            await ref
                                 .read(settingsProvider.notifier)
                                 .updateSettings(
                                   settings.copyWith(autoBackupWifi: v),
                                 );
+                            if (v) {
+                              await ref
+                                  .read(backupServiceProvider)
+                                  .maybeRunDailyAutoBackup();
+                              ref.invalidate(settingsProvider);
+                            }
                           },
                   ),
                   const Divider(height: 24),

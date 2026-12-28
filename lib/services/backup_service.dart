@@ -9,29 +9,7 @@ import 'package:intl/intl.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
-import 'package:workmanager/workmanager.dart';
 import '../data/db/app_database.dart';
-
-const String autoBackupTaskName = 'vitallog_daily_drive_backup';
-
-@pragma('vm:entry-point')
-void backupWorkmanagerDispatcher() {
-  Workmanager().executeTask((task, inputData) async {
-    if (task == autoBackupTaskName) {
-      try {
-        final db = AppDatabase();
-        final backup = BackupService(db);
-        await backup.initializeGoogleSignIn();
-        if (backup.isSignedIn) {
-          await backup.backupToGoogleDrive();
-        }
-      } catch (e) {
-        debugPrint('Background Drive backup skipped: $e');
-      }
-    }
-    return true;
-  });
-}
 
 class DriveBackupEntry {
   final String fileId;
@@ -266,26 +244,22 @@ class BackupService {
     await _db.restoreFullSnapshot(decoded);
   }
 
-  // ---- Scheduled Wi-Fi Auto-Backup ----
-  Future<void> configureAutoBackup(bool enabled) async {
-    if (kIsWeb || !Platform.isAndroid) return;
+  // ---- Automatic Daily Backup Check ----
+  Future<bool> maybeRunDailyAutoBackup() async {
     try {
-      if (enabled) {
-        await Workmanager().registerPeriodicTask(
-          autoBackupTaskName,
-          autoBackupTaskName,
-          frequency: const Duration(hours: 24),
-          existingWorkPolicy: ExistingPeriodicWorkPolicy.replace,
-          constraints: Constraints(
-            networkType: NetworkType.unmetered, // Wi-Fi only
-            requiresBatteryNotLow: true,
-          ),
-        );
-      } else {
-        await Workmanager().cancelByUniqueName(autoBackupTaskName);
+      final settings = await _db.getSettings();
+      if (!settings.autoBackupWifi) return false;
+      final last = settings.lastBackupAt;
+      if (last != null && DateTime.now().difference(last) < const Duration(hours: 24)) {
+        return false;
       }
+      await initializeGoogleSignIn();
+      if (!isSignedIn) return false;
+      await backupToGoogleDrive();
+      return true;
     } catch (e) {
-      debugPrint('Workmanager config note: $e');
+      debugPrint('Auto-backup skipped: $e');
+      return false;
     }
   }
 }

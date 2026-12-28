@@ -1,8 +1,5 @@
-import 'dart:io';
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:workmanager/workmanager.dart';
 import 'core/theme/app_theme.dart';
 import 'data/models/models.dart';
 import 'features/dashboard/dashboard_screen.dart';
@@ -11,26 +8,53 @@ import 'features/food/food_screen.dart';
 import 'features/timer/timer_screen.dart';
 import 'features/weight/weight_screen.dart';
 import 'providers/app_providers.dart';
-import 'services/backup_service.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  if (!kIsWeb && Platform.isAndroid) {
-    try {
-      await Workmanager().initialize(backupWorkmanagerDispatcher);
-    } catch (e) {
-      debugPrint('Workmanager init note: $e');
-    }
-  }
   runApp(const ProviderScope(child: VitalLogApp()));
 }
 
-class VitalLogApp extends ConsumerWidget {
+class VitalLogApp extends ConsumerStatefulWidget {
   const VitalLogApp({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final settings = ref.watch(settingsProvider).valueOrNull ?? const AppSettings();
+  ConsumerState<VitalLogApp> createState() => _VitalLogAppState();
+}
+
+class _VitalLogAppState extends ConsumerState<VitalLogApp>
+    with WidgetsBindingObserver {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    Future.microtask(_triggerAutoBackup);
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _triggerAutoBackup();
+    }
+  }
+
+  Future<void> _triggerAutoBackup() async {
+    final backedUp =
+        await ref.read(backupServiceProvider).maybeRunDailyAutoBackup();
+    if (backedUp && mounted) {
+      ref.invalidate(settingsProvider);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final settings =
+        ref.watch(settingsProvider).valueOrNull ?? const AppSettings();
     return MaterialApp(
       title: 'VitalLog',
       debugShowCheckedModeBanner: false,
