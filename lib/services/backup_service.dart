@@ -28,6 +28,8 @@ class DriveBackupEntry {
 class BackupService {
   static const String driveFolderName = 'HealthTracker Backups';
   static const int maxRetainedBackups = 15;
+  static const String defaultWebClientId =
+      '291883027970-u10pmppuvoiuouf0k95nv0drjq13837e.apps.googleusercontent.com';
   static const List<String> _scopes = [drive.DriveApi.driveFileScope];
 
   final AppDatabase _db;
@@ -43,7 +45,7 @@ class BackupService {
   Future<void> initializeGoogleSignIn() async {
     if (_initialized) return;
     try {
-      await _googleSignIn.initialize();
+      await _googleSignIn.initialize(serverClientId: defaultWebClientId);
       _googleSignIn.authenticationEvents.listen((event) {
         if (event is GoogleSignInAuthenticationEventSignIn) {
           _currentUser = event.user;
@@ -62,6 +64,9 @@ class BackupService {
     await initializeGoogleSignIn();
     final account = await _googleSignIn.authenticate(scopeHint: _scopes);
     _currentUser = account;
+    // Prompt for Google Drive (drive.file) consent immediately during sign-in
+    // so subsequent manual and daily auto-backups work seamlessly.
+    await account.authorizationClient.authorizeScopes(_scopes);
     return account;
   }
 
@@ -70,12 +75,18 @@ class BackupService {
     _currentUser = null;
   }
 
-  Future<drive.DriveApi> _getDriveApi() async {
+  Future<drive.DriveApi> _getDriveApi({bool allowInteractive = true}) async {
     final user = _currentUser;
     if (user == null) {
       throw StateError('Sign in with Google first to use Google Drive backup.');
     }
-    final authz = await user.authorizationClient.authorizeScopes(_scopes);
+    var authz = await user.authorizationClient.authorizationForScopes(_scopes);
+    if (authz == null) {
+      if (!allowInteractive) {
+        throw StateError('Google Drive authorization expired; please sign in again.');
+      }
+      authz = await user.authorizationClient.authorizeScopes(_scopes);
+    }
     final authClient = authz.authClient(scopes: _scopes);
     return drive.DriveApi(authClient);
   }
@@ -146,8 +157,10 @@ class BackupService {
     return created.id!;
   }
 
-  Future<DriveBackupEntry> backupToGoogleDrive() async {
-    final api = await _getDriveApi();
+  Future<DriveBackupEntry> backupToGoogleDrive({
+    bool allowInteractive = true,
+  }) async {
+    final api = await _getDriveApi(allowInteractive: allowInteractive);
     final folderId = await _ensureDriveFolder(api);
     final snapshot = await _db.exportFullSnapshot();
     final bytes = utf8.encode(const JsonEncoder.withIndent('  ').convert(snapshot));
@@ -255,7 +268,7 @@ class BackupService {
       }
       await initializeGoogleSignIn();
       if (!isSignedIn) return false;
-      await backupToGoogleDrive();
+      await backupToGoogleDrive(allowInteractive: false);
       return true;
     } catch (e) {
       debugPrint('Auto-backup skipped: $e');
