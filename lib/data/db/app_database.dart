@@ -308,6 +308,84 @@ class AppDatabase {
     return db.insert('foods', item.toMap());
   }
 
+  /// Saves an AI-estimated dish for future offline searches, deduplicating by
+  /// name and keeping at most [maxAiFoods] AI-cached items (LRU eviction on
+  /// non-favorites; past food_logs retain their own macro snapshots).
+  Future<int> saveAiFoodOffline(
+    FoodItem item, {
+    int maxAiFoods = 100,
+  }) async {
+    final db = await database;
+    final nowMs = (item.lastUsedAt ?? DateTime.now()).millisecondsSinceEpoch;
+    final existing = await db.query(
+      'foods',
+      where: 'source = ? AND LOWER(name) = LOWER(?)',
+      whereArgs: ['ai', item.name.trim()],
+      limit: 1,
+    );
+
+    int savedId;
+    if (existing.isNotEmpty) {
+      savedId = existing.first['id'] as int;
+      await db.update(
+        'foods',
+        {
+          'name': item.name.trim(),
+          'brand': item.brand,
+          'serving_size': item.servingSize,
+          'serving_unit': item.servingUnit,
+          'calories': item.calories,
+          'protein': item.protein,
+          'carbs': item.carbs,
+          'fat': item.fat,
+          'last_used_at': nowMs,
+        },
+        where: 'id = ?',
+        whereArgs: [savedId],
+      );
+    } else {
+      savedId = await db.insert(
+        'foods',
+        item
+            .copyWith(
+              name: item.name.trim(),
+              source: 'ai',
+              lastUsedAt: DateTime.fromMillisecondsSinceEpoch(nowMs),
+            )
+            .toMap(),
+      );
+    }
+
+    await enforceAiFoodLimit(maxAiFoods: maxAiFoods);
+    return savedId;
+  }
+
+  Future<void> enforceAiFoodLimit({int maxAiFoods = 100}) async {
+    final db = await database;
+    final count = Sqflite.firstIntValue(
+          await db.rawQuery("SELECT COUNT(*) FROM foods WHERE source = 'ai'"),
+        ) ??
+        0;
+    if (count <= maxAiFoods) return;
+
+    final excess = count - maxAiFoods;
+    final toEvict = await db.query(
+      'foods',
+      columns: ['id'],
+      where: 'source = ?',
+      whereArgs: ['ai'],
+      orderBy: 'is_favorite ASC, COALESCE(last_used_at, 0) ASC, id ASC',
+      limit: excess,
+    );
+    if (toEvict.isEmpty) return;
+
+    final batch = db.batch();
+    for (final row in toEvict) {
+      batch.delete('foods', where: 'id = ?', whereArgs: [row['id']]);
+    }
+    await batch.commit(noResult: true);
+  }
+
   Future<void> toggleFavoriteFood(int id, bool isFavorite) async {
     final db = await database;
     await db.update(

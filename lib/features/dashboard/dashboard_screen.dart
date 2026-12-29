@@ -58,14 +58,15 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
               borderRadius: BorderRadius.circular(8),
               child: Image.asset(
                 'assets/app_icon.png',
-                width: 28,
-                height: 28,
+                width: 30,
+                height: 30,
+                filterQuality: FilterQuality.none,
                 errorBuilder: (_, _, _) =>
                     Icon(Icons.favorite_rounded, color: scheme.primary),
               ),
             ),
             const SizedBox(width: 10),
-            const Text('VitalLog'),
+            const Text('Big Boy'),
           ],
         ),
         actions: [

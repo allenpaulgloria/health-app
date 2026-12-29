@@ -33,7 +33,7 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('VitalLog'), findsOneWidget);
+    expect(find.text('Big Boy'), findsOneWidget);
     expect(find.text('Today'), findsOneWidget);
     expect(find.text('Food'), findsOneWidget);
     expect(find.text('Fasting'), findsOneWidget);

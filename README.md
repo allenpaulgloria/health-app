@@ -1,6 +1,6 @@
-# VitalLog
+# Big Boy
 
-An **offline-first** Flutter Android health tracking app that consolidates **Food & Macro Tracking**, **Intermittent Fasting**, a **Named-Exercise Interval Timer**, and **Weight Tracking** into a single local SQLite database with **Google Drive & Local JSON Backup**.
+An **offline-first** Flutter Android health tracking app (*Made by Big Boy*) that consolidates **Food & Macro Tracking**, **Intermittent Fasting**, a **Named-Exercise Interval Timer**, and **Weight Tracking** into a single local SQLite database with **Google Drive & Local JSON Backup**.
 
 ## Features
 

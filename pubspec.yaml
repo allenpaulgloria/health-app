@@ -1,7 +1,7 @@
 name: health_app
-description: "VitalLog — All-in-one offline-first health tracker for macros, intermittent fasting, named-exercise interval workouts, and weight, with Google Drive backup."
+description: "Big Boy — All-in-one offline-first health tracker for macros, intermittent fasting, named-exercise interval workouts, and weight, with Google Drive backup."
 publish_to: 'none'
-version: 1.2.0+3
+version: 1.3.0+4
 
 environment:
   sdk: ^3.11.0
@@ -41,6 +41,7 @@ flutter:
   uses-material-design: true
   assets:
     - assets/app_icon.png
+    - assets/app_icon_fg.png
     - assets/seed_foods.json
     - assets/sounds/
 
@@ -54,4 +55,4 @@ flutter_launcher_icons:
     theme_color: "#0F766E"
   image_path: "assets/app_icon.png"
   adaptive_icon_background: "#0F766E"
-  adaptive_icon_foreground: "assets/app_icon.png"
+  adaptive_icon_foreground: "assets/app_icon_fg.png"

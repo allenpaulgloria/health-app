@@ -150,6 +150,14 @@ void main() {
       expect(items.length, 2);
       expect(items.first.name, 'Garlic Rice');
       expect(items.last.calories, 156);
+
+      final combined = EstimatedFoodItem.combine(
+        items,
+        customName: 'Chicken and Pork Adobo',
+      );
+      expect(combined.name, 'Chicken and Pork Adobo');
+      expect(combined.calories, closeTo(421.0, 0.01));
+      expect(combined.protein, closeTo(17.4, 0.01));
     });
   });
 
@@ -246,6 +254,61 @@ void main() {
       expect(weights.first.weightKg, 74.2);
 
       await db2.close();
+    });
+
+    test('saveAiFoodOffline deduplicates and caps cached AI foods at 100', () async {
+      final db = AppDatabase(
+        customOpener: () async => databaseFactoryFfi.openDatabase(
+          inMemoryDatabasePath,
+          options: OpenDatabaseOptions(
+            version: 1,
+            onConfigure: (d) => d.execute('PRAGMA foreign_keys = ON'),
+            onCreate: (d, _) => AppDatabase.createSchema(d),
+          ),
+        ),
+      );
+
+      // Insert 105 unique AI foods + 1 duplicate name update
+      for (int i = 1; i <= 105; i++) {
+        await db.saveAiFoodOffline(
+          FoodItem(
+            name: 'AI Dish $i',
+            calories: 200 + i.toDouble(),
+            protein: 20,
+            carbs: 15,
+            fat: 8,
+            source: 'ai',
+            lastUsedAt: DateTime(2026, 1, 1).add(Duration(minutes: i)),
+          ),
+          maxAiFoods: 100,
+        );
+      }
+      // Re-saving an existing AI dish name should update in-place, not duplicate
+      await db.saveAiFoodOffline(
+        FoodItem(
+          name: 'ai dish 105',
+          calories: 450,
+          protein: 35,
+          carbs: 20,
+          fat: 18,
+          source: 'ai',
+          lastUsedAt: DateTime(2026, 1, 2),
+        ),
+        maxAiFoods: 100,
+      );
+
+      final all = await db.searchFoods('', limit: 200);
+      final aiItems = all.where((f) => f.source == 'ai').toList();
+      expect(aiItems.length, 100);
+      expect(aiItems.any((f) => f.name == 'AI Dish 1'), isFalse);
+      expect(aiItems.any((f) => f.name == 'AI Dish 5'), isFalse);
+      expect(aiItems.any((f) => f.name == 'AI Dish 6'), isTrue);
+      final updated105 = aiItems.firstWhere(
+        (f) => f.name.toLowerCase() == 'ai dish 105',
+      );
+      expect(updated105.calories, 450);
+
+      await db.close();
     });
   });
 }

@@ -37,9 +37,12 @@ class _AddFoodScreenState extends ConsumerState<AddFoodScreen>
 
   // AI Estimator state
   final _aiPromptCtrl = TextEditingController();
+  final _aiRecipeNameCtrl = TextEditingController();
+  final _aiRecipeServingCtrl = TextEditingController(text: '1 serving');
   bool _aiLoading = false;
   String? _aiError;
   bool _saveAiToLibrary = true;
+  bool _combineAiAsSingleRecipe = true;
   List<EstimatedFoodItem> _aiEstimates = const [];
 
   // Barcode state
@@ -67,14 +70,27 @@ class _AddFoodScreenState extends ConsumerState<AddFoodScreen>
       vsync: this,
       initialIndex: widget.initialTab.clamp(0, 3),
     );
+    _tabCtrl.addListener(_onTabChanged);
     _runSearch('');
+  }
+
+  void _onTabChanged() {
+    if (_tabCtrl.index == 1 && !_tabCtrl.indexIsChanging) {
+      final searchQuery = _searchCtrl.text.trim();
+      if (searchQuery.isNotEmpty && _aiPromptCtrl.text.trim().isEmpty) {
+        _aiPromptCtrl.text = searchQuery;
+      }
+    }
   }
 
   @override
   void dispose() {
+    _tabCtrl.removeListener(_onTabChanged);
     _tabCtrl.dispose();
     _searchCtrl.dispose();
     _aiPromptCtrl.dispose();
+    _aiRecipeNameCtrl.dispose();
+    _aiRecipeServingCtrl.dispose();
     _barcodeCtrl.dispose();
     _customNameCtrl.dispose();
     _customBrandCtrl.dispose();
@@ -96,6 +112,43 @@ class _AddFoodScreenState extends ConsumerState<AddFoodScreen>
       _searchResults = items;
       _loadingSearch = false;
     });
+  }
+
+  /// Switches straight from Library search to the AI tab without retyping
+  /// and starts estimating immediately.
+  void _handoffSearchToAi(String query) {
+    final trimmed = query.trim();
+    if (trimmed.isEmpty) return;
+    FocusScope.of(context).unfocus();
+    _aiPromptCtrl.text = trimmed;
+    _tabCtrl.animateTo(1);
+    _estimateAiText();
+  }
+
+  String _smartRecipeTitle(List<EstimatedFoodItem> items, String promptText) {
+    if (items.length == 1) return items.first.name;
+    final cleanPrompt = promptText.trim();
+    if (cleanPrompt.isNotEmpty && cleanPrompt.length <= 60) {
+      // Title-case first letter nicely if all lowercase
+      if (cleanPrompt == cleanPrompt.toLowerCase()) {
+        return cleanPrompt
+            .split(RegExp(r'\s+'))
+            .map((w) => w.isEmpty ? w : '${w[0].toUpperCase()}${w.substring(1)}')
+            .join(' ');
+      }
+      return cleanPrompt;
+    }
+    return EstimatedFoodItem.combine(items).name;
+  }
+
+  void _populateAiResults(List<EstimatedFoodItem> items, String promptText) {
+    _aiEstimates = items;
+    _combineAiAsSingleRecipe = true;
+    if (items.isNotEmpty) {
+      _aiRecipeNameCtrl.text = _smartRecipeTitle(items, promptText);
+      _aiRecipeServingCtrl.text =
+          items.length == 1 ? items.first.servingUnit : '1 serving';
+    }
   }
 
   Future<void> _confirmAndLogFoodItem(FoodItem item) async {
@@ -234,7 +287,7 @@ class _AddFoodScreenState extends ConsumerState<AddFoodScreen>
           );
       if (!mounted) return;
       setState(() {
-        _aiEstimates = items;
+        _populateAiResults(items, text);
         _aiLoading = false;
       });
     } catch (e) {
@@ -270,16 +323,17 @@ class _AddFoodScreenState extends ConsumerState<AddFoodScreen>
     try {
       final settings =
           ref.read(settingsProvider).valueOrNull ?? const AppSettings();
+      final hint = _aiPromptCtrl.text.trim();
       final items = await ref.read(geminiNutritionProvider).estimateFromImage(
             imageBytes: bytes,
             mimeType: mime,
-            userHint: _aiPromptCtrl.text.trim(),
+            userHint: hint,
             isNutritionLabel: isLabel,
             model: settings.geminiModel,
           );
       if (!mounted) return;
       setState(() {
-        _aiEstimates = items;
+        _populateAiResults(items, hint);
         _aiLoading = false;
       });
     } catch (e) {
@@ -294,17 +348,27 @@ class _AddFoodScreenState extends ConsumerState<AddFoodScreen>
   Future<void> _logAiEstimates() async {
     if (_aiEstimates.isEmpty) return;
     final db = ref.read(databaseProvider);
-    final logs = <FoodLog>[];
     final dateStr = VitalFormatters.dateKey(widget.date);
     final now = DateTime.now();
 
-    for (final est in _aiEstimates) {
+    final List<EstimatedFoodItem> itemsToSave = _combineAiAsSingleRecipe
+        ? [
+            EstimatedFoodItem.combine(
+              _aiEstimates,
+              customName: _aiRecipeNameCtrl.text.trim(),
+              customServingUnit: _aiRecipeServingCtrl.text.trim(),
+            ),
+          ]
+        : _aiEstimates;
+
+    final logs = <FoodLog>[];
+    for (final est in itemsToSave) {
       int? savedId;
       if (_saveAiToLibrary) {
-        savedId = await db.upsertFood(
+        savedId = await db.saveAiFoodOffline(
           FoodItem(
             name: est.name,
-            brand: 'AI Estimated',
+            brand: 'AI Saved',
             servingUnit: est.servingUnit,
             calories: est.calories,
             protein: est.protein,
@@ -313,6 +377,7 @@ class _AddFoodScreenState extends ConsumerState<AddFoodScreen>
             source: 'ai',
             lastUsedAt: now,
           ),
+          maxAiFoods: 100,
         );
       }
       logs.add(
@@ -431,6 +496,10 @@ class _AddFoodScreenState extends ConsumerState<AddFoodScreen>
         final copy = [..._aiEstimates];
         copy[index] = updated;
         _aiEstimates = copy;
+        if (copy.length == 1) {
+          _aiRecipeNameCtrl.text = updated.name;
+          _aiRecipeServingCtrl.text = updated.servingUnit;
+        }
       });
     }
   }
@@ -550,6 +619,14 @@ class _AddFoodScreenState extends ConsumerState<AddFoodScreen>
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
+    final combinedEstimate = _aiEstimates.isNotEmpty
+        ? EstimatedFoodItem.combine(
+            _aiEstimates,
+            customName: _aiRecipeNameCtrl.text.trim(),
+            customServingUnit: _aiRecipeServingCtrl.text.trim(),
+          )
+        : null;
+    final query = _searchCtrl.text.trim();
 
     return Scaffold(
       appBar: AppBar(
@@ -590,10 +667,11 @@ class _AddFoodScreenState extends ConsumerState<AddFoodScreen>
                 padding: const EdgeInsets.fromLTRB(16, 14, 16, 8),
                 child: TextField(
                   controller: _searchCtrl,
+                  textInputAction: TextInputAction.search,
                   decoration: InputDecoration(
                     hintText: 'Search offline foods (e.g. rice, adobo, egg)...',
                     prefixIcon: const Icon(Icons.search_rounded),
-                    suffixIcon: _searchCtrl.text.isNotEmpty
+                    suffixIcon: query.isNotEmpty
                         ? IconButton(
                             icon: const Icon(Icons.clear_rounded),
                             onPressed: () {
@@ -604,6 +682,11 @@ class _AddFoodScreenState extends ConsumerState<AddFoodScreen>
                         : null,
                   ),
                   onChanged: _runSearch,
+                  onSubmitted: (val) {
+                    if (_searchResults.isEmpty && val.trim().isNotEmpty) {
+                      _handoffSearchToAi(val);
+                    }
+                  },
                 ),
               ),
               Expanded(
@@ -613,19 +696,71 @@ class _AddFoodScreenState extends ConsumerState<AddFoodScreen>
                         ? Center(
                             child: Padding(
                               padding: const EdgeInsets.all(24),
-                              child: Text(
-                                'No offline match found. Try the AI tab or Custom tab to add it once and save locally!',
-                                textAlign: TextAlign.center,
-                                style: theme.textTheme.bodyMedium?.copyWith(
-                                  color: scheme.onSurfaceVariant,
-                                ),
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(
+                                    Icons.auto_awesome_rounded,
+                                    size: 40,
+                                    color: scheme.primary,
+                                  ),
+                                  const SizedBox(height: 10),
+                                  Text(
+                                    query.isNotEmpty
+                                        ? 'No offline match for "$query"'
+                                        : 'No offline foods yet.',
+                                    textAlign: TextAlign.center,
+                                    style: theme.textTheme.titleMedium?.copyWith(
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 6),
+                                  Text(
+                                    'Estimate it with AI as 1 entry and keep it saved offline for next time (up to 100 AI foods).',
+                                    textAlign: TextAlign.center,
+                                    style: theme.textTheme.bodySmall?.copyWith(
+                                      color: scheme.onSurfaceVariant,
+                                    ),
+                                  ),
+                                  if (query.isNotEmpty) ...[
+                                    const SizedBox(height: 16),
+                                    FilledButton.icon(
+                                      onPressed: () => _handoffSearchToAi(query),
+                                      icon: const Icon(
+                                        Icons.auto_awesome_rounded,
+                                        size: 18,
+                                      ),
+                                      label: Text('Estimate "$query" with AI'),
+                                    ),
+                                  ],
+                                ],
                               ),
                             ),
                           )
                         : ListView.separated(
-                            itemCount: _searchResults.length,
+                            itemCount: _searchResults.length +
+                                (query.isNotEmpty ? 1 : 0),
                             separatorBuilder: (_, _) => const Divider(height: 1),
                             itemBuilder: (_, idx) {
+                              if (idx == _searchResults.length) {
+                                return ListTile(
+                                  leading: Icon(
+                                    Icons.auto_awesome_rounded,
+                                    color: scheme.primary,
+                                  ),
+                                  title: Text(
+                                    'Estimate "$query" with AI',
+                                    style: TextStyle(
+                                      color: scheme.primary,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                  subtitle: const Text(
+                                    'Not the exact dish? Estimate & save offline',
+                                  ),
+                                  onTap: () => _handoffSearchToAi(query),
+                                );
+                              }
                               final item = _searchResults[idx];
                               return ListTile(
                                 onTap: () => _confirmAndLogFoodItem(item),
@@ -682,7 +817,7 @@ class _AddFoodScreenState extends ConsumerState<AddFoodScreen>
             padding: const EdgeInsets.all(16),
             children: [
               Text(
-                'Describe your meal or snap a photo of your plate or a Nutrition Facts label. Review & edit before saving locally.',
+                'Describe your dish or snap a photo of your meal / Nutrition Facts label. Dishes log as 1 combined recipe entry and stay cached offline (up to 100 AI foods).',
                 style: theme.textTheme.bodySmall?.copyWith(
                   color: scheme.onSurfaceVariant,
                 ),
@@ -692,8 +827,8 @@ class _AddFoodScreenState extends ConsumerState<AddFoodScreen>
                 controller: _aiPromptCtrl,
                 maxLines: 3,
                 decoration: const InputDecoration(
-                  labelText: 'Meal description (or optional photo hint)',
-                  hintText: 'e.g. 1 cup garlic rice, 2 boiled eggs, 150g chicken adobo',
+                  labelText: 'Dish or meal description (or photo hint)',
+                  hintText: 'e.g. Chicken and Pork Adobo (1 bowl)',
                 ),
               ),
               const SizedBox(height: 12),
@@ -783,63 +918,163 @@ class _AddFoodScreenState extends ConsumerState<AddFoodScreen>
                   ),
                 ),
               ],
-              if (_aiEstimates.isNotEmpty) ...[
+              if (_aiEstimates.isNotEmpty && combinedEstimate != null) ...[
                 const SizedBox(height: 16),
-                Text(
-                  'Review Estimated Items (tap any item to adjust)',
-                  style: theme.textTheme.titleSmall?.copyWith(
-                    fontWeight: FontWeight.w700,
+                if (_aiEstimates.length > 1)
+                  SwitchListTile.adaptive(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('Combine as 1 recipe entry'),
+                    subtitle: const Text(
+                      'Logs & saves as one dish instead of separate ingredient lines',
+                    ),
+                    value: _combineAiAsSingleRecipe,
+                    onChanged: (v) =>
+                        setState(() => _combineAiAsSingleRecipe = v),
                   ),
-                ),
-                const SizedBox(height: 8),
-                Card(
-                  child: Column(
-                    children: [
-                      for (int i = 0; i < _aiEstimates.length; i++) ...[
-                        if (i > 0) const Divider(height: 1),
-                        ListTile(
-                          onTap: () => _editAiItem(i),
-                          title: Text(
-                            _aiEstimates[i].name,
-                            style: const TextStyle(fontWeight: FontWeight.w600),
+                if (_combineAiAsSingleRecipe) ...[
+                  Card(
+                    child: Padding(
+                      padding: const EdgeInsets.all(14),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          TextField(
+                            controller: _aiRecipeNameCtrl,
+                            textCapitalization: TextCapitalization.words,
+                            decoration: const InputDecoration(
+                              labelText: 'Recipe / Dish Name',
+                            ),
+                            onChanged: (_) => setState(() {}),
                           ),
-                          subtitle: Text(
-                            '${_aiEstimates[i].servingUnit} • '
-                            'P ${_aiEstimates[i].protein.round()}g  '
-                            'C ${_aiEstimates[i].carbs.round()}g  '
-                            'F ${_aiEstimates[i].fat.round()}g',
+                          const SizedBox(height: 10),
+                          TextField(
+                            controller: _aiRecipeServingCtrl,
+                            decoration: const InputDecoration(
+                              labelText: 'Serving Size',
+                            ),
+                            onChanged: (_) => setState(() {}),
                           ),
-                          trailing: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Text(
-                                '${_aiEstimates[i].calories.round()} kcal',
-                                style: const TextStyle(
-                                  fontWeight: FontWeight.w700,
+                          const SizedBox(height: 12),
+                          Container(
+                            width: double.infinity,
+                            padding: const EdgeInsets.all(12),
+                            decoration: BoxDecoration(
+                              color: scheme.primaryContainer.withValues(alpha: 0.45),
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                            child: Text(
+                              '${combinedEstimate.calories.round()} kcal   •   '
+                              'P ${combinedEstimate.protein.toStringAsFixed(1)}g   '
+                              'C ${combinedEstimate.carbs.toStringAsFixed(1)}g   '
+                              'F ${combinedEstimate.fat.toStringAsFixed(1)}g',
+                              textAlign: TextAlign.center,
+                              style: theme.textTheme.titleSmall?.copyWith(
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                          ),
+                          if (_aiEstimates.length == 1) ...[
+                            const SizedBox(height: 8),
+                            Align(
+                              alignment: Alignment.centerRight,
+                              child: TextButton.icon(
+                                onPressed: () => _editAiItem(0),
+                                icon: const Icon(Icons.tune_rounded, size: 16),
+                                label: const Text('Adjust Macros'),
+                              ),
+                            ),
+                          ] else ...[
+                            const SizedBox(height: 10),
+                            Text(
+                              'Breakdown (${_aiEstimates.length} parts — tap to tweak):',
+                              style: theme.textTheme.labelSmall?.copyWith(
+                                color: scheme.onSurfaceVariant,
+                              ),
+                            ),
+                            for (int i = 0; i < _aiEstimates.length; i++)
+                              ListTile(
+                                dense: true,
+                                contentPadding: EdgeInsets.zero,
+                                onTap: () => _editAiItem(i),
+                                title: Text(_aiEstimates[i].name),
+                                subtitle: Text(
+                                  '${_aiEstimates[i].calories.round()} kcal • '
+                                  'P ${_aiEstimates[i].protein.round()}g '
+                                  'C ${_aiEstimates[i].carbs.round()}g '
+                                  'F ${_aiEstimates[i].fat.round()}g',
+                                ),
+                                trailing: IconButton(
+                                  icon: const Icon(Icons.close_rounded, size: 18),
+                                  onPressed: () {
+                                    setState(() {
+                                      final copy = [..._aiEstimates]..removeAt(i);
+                                      _aiEstimates = copy;
+                                    });
+                                  },
                                 ),
                               ),
-                              IconButton(
-                                icon: const Icon(Icons.close_rounded, size: 18),
-                                onPressed: () {
-                                  setState(() {
-                                    final copy = [..._aiEstimates]..removeAt(i);
-                                    _aiEstimates = copy;
-                                  });
-                                },
-                              ),
-                            ],
-                          ),
-                        ),
-                      ],
-                    ],
+                          ],
+                        ],
+                      ),
+                    ),
                   ),
-                ),
+                ] else ...[
+                  Text(
+                    'Review Separate Items (tap any item to adjust)',
+                    style: theme.textTheme.titleSmall?.copyWith(
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Card(
+                    child: Column(
+                      children: [
+                        for (int i = 0; i < _aiEstimates.length; i++) ...[
+                          if (i > 0) const Divider(height: 1),
+                          ListTile(
+                            onTap: () => _editAiItem(i),
+                            title: Text(
+                              _aiEstimates[i].name,
+                              style: const TextStyle(fontWeight: FontWeight.w600),
+                            ),
+                            subtitle: Text(
+                              '${_aiEstimates[i].servingUnit} • '
+                              'P ${_aiEstimates[i].protein.round()}g  '
+                              'C ${_aiEstimates[i].carbs.round()}g  '
+                              'F ${_aiEstimates[i].fat.round()}g',
+                            ),
+                            trailing: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Text(
+                                  '${_aiEstimates[i].calories.round()} kcal',
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                                IconButton(
+                                  icon: const Icon(Icons.close_rounded, size: 18),
+                                  onPressed: () {
+                                    setState(() {
+                                      final copy = [..._aiEstimates]..removeAt(i);
+                                      _aiEstimates = copy;
+                                    });
+                                  },
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                ],
                 CheckboxListTile(
                   contentPadding: EdgeInsets.zero,
                   value: _saveAiToLibrary,
                   onChanged: (v) =>
                       setState(() => _saveAiToLibrary = v ?? true),
-                  title: const Text('Save items to offline library for reuse'),
+                  title: const Text('Save offline for future use (max 100 AI foods)'),
                 ),
                 const SizedBox(height: 8),
                 SizedBox(
@@ -848,7 +1083,9 @@ class _AddFoodScreenState extends ConsumerState<AddFoodScreen>
                     onPressed: _logAiEstimates,
                     icon: const Icon(Icons.check_rounded),
                     label: Text(
-                      'Log ${_aiEstimates.length} Item(s) to ${_mealType.label}',
+                      _combineAiAsSingleRecipe
+                          ? 'Log 1 Entry to ${_mealType.label}'
+                          : 'Log ${_aiEstimates.length} Item(s) to ${_mealType.label}',
                     ),
                   ),
                 ),

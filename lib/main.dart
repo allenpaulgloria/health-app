@@ -58,7 +58,7 @@ class _VitalLogAppState extends ConsumerState<VitalLogApp>
     final settings =
         ref.watch(settingsProvider).valueOrNull ?? const AppSettings();
     return MaterialApp(
-      title: 'VitalLog',
+      title: 'Big Boy',
       debugShowCheckedModeBanner: false,
       theme: AppTheme.light(),
       darkTheme: AppTheme.dark(),

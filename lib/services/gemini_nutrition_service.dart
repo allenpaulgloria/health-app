@@ -37,6 +37,59 @@ class EstimatedFoodItem {
       fat: fat ?? this.fat,
     );
   }
+
+  /// Combines multiple ingredient/item estimates into a single recipe entry.
+  static EstimatedFoodItem combine(
+    List<EstimatedFoodItem> items, {
+    String? customName,
+    String? customServingUnit,
+  }) {
+    if (items.isEmpty) {
+      return EstimatedFoodItem(
+        name: (customName?.trim().isNotEmpty ?? false)
+            ? customName!.trim()
+            : 'Meal',
+        servingUnit: (customServingUnit?.trim().isNotEmpty ?? false)
+            ? customServingUnit!.trim()
+            : '1 serving',
+        calories: 0,
+        protein: 0,
+        carbs: 0,
+        fat: 0,
+      );
+    }
+    if (items.length == 1) {
+      final only = items.first;
+      return only.copyWith(
+        name: (customName?.trim().isNotEmpty ?? false)
+            ? customName!.trim()
+            : only.name,
+        servingUnit: (customServingUnit?.trim().isNotEmpty ?? false)
+            ? customServingUnit!.trim()
+            : only.servingUnit,
+      );
+    }
+    double cal = 0, p = 0, c = 0, f = 0;
+    for (final it in items) {
+      cal += it.calories;
+      p += it.protein;
+      c += it.carbs;
+      f += it.fat;
+    }
+    final fallbackName = items.take(3).map((e) => e.name).join(' + ');
+    return EstimatedFoodItem(
+      name: (customName?.trim().isNotEmpty ?? false)
+          ? customName!.trim()
+          : fallbackName,
+      servingUnit: (customServingUnit?.trim().isNotEmpty ?? false)
+          ? customServingUnit!.trim()
+          : '1 serving',
+      calories: double.parse(cal.toStringAsFixed(1)),
+      protein: double.parse(p.toStringAsFixed(1)),
+      carbs: double.parse(c.toStringAsFixed(1)),
+      fat: double.parse(f.toStringAsFixed(1)),
+    );
+  }
 }
 
 /// Calls the modern Gemini Interactions REST API (v1) to estimate macros from
@@ -88,9 +141,13 @@ class GeminiNutritionService {
     }
 
     final prompt = '''
-Break down this meal into individual food items and estimate realistic calories and core macros (protein, carbs, fat in grams) for the stated portion.
-Meal description: "$description"
-Return strictly valid JSON matching the schema.
+Estimate realistic calories and core macros (protein, carbs, fat in grams) for this food/dish:
+"$description"
+
+Rules:
+- Treat a dish or recipe (for example "Chicken and Pork Adobo", "Sinigang na Baboy", or "Tuna Sandwich") as ONE single combined entry with its total calories and macros. Do NOT split a single dish into its individual cooking ingredients (oil, soy sauce, garlic, chicken, pork, etc.).
+- Only return multiple entries if the user explicitly lists separate side items (for example "1 cup rice and 1 serving chicken adobo").
+- Return strictly valid JSON matching the schema.
 ''';
 
     return _callInteractionsApi(
@@ -115,8 +172,8 @@ Return strictly valid JSON matching the schema.
     }
 
     final instruction = isNutritionLabel
-        ? 'Read this Nutrition Facts label carefully. Extract the exact product name (if visible, else "Packaged Food"), serving size description, calories, protein (g), carbs (g), and fat (g) for ONE serving.'
-        : 'Identify the food items visible in this meal photo and estimate realistic portions, calories, protein (g), carbs (g), and fat (g) for each item.';
+        ? 'Read this Nutrition Facts label carefully. Extract the exact product name (if visible, else "Packaged Food"), serving size description, calories, protein (g), carbs (g), and fat (g) for ONE serving as a single item.'
+        : 'Identify the dish or meal in this photo and estimate realistic total calories, protein (g), carbs (g), and fat (g). Prefer returning a single combined dish entry (e.g. "Chicken and Pork Adobo") rather than listing raw cooking ingredients separately.';
 
     final hintLine =
         (userHint != null && userHint.trim().isNotEmpty) ? '\nAdditional context: $userHint' : '';
