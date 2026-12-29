@@ -30,6 +30,7 @@ class AppSettings {
   final double defaultFastHours;
   final bool soundCuesEnabled;
   final bool ttsEnabled;
+  final String ttsLocale;
   final String geminiModel;
   final bool autoBackupWifi;
   final DateTime? lastBackupAt;
@@ -45,6 +46,7 @@ class AppSettings {
     this.defaultFastHours = 16,
     this.soundCuesEnabled = true,
     this.ttsEnabled = true,
+    this.ttsLocale = 'en-IN',
     this.geminiModel = 'gemini-helium',
     this.autoBackupWifi = false,
     this.lastBackupAt,
@@ -62,6 +64,7 @@ class AppSettings {
     double? defaultFastHours,
     bool? soundCuesEnabled,
     bool? ttsEnabled,
+    String? ttsLocale,
     String? geminiModel,
     bool? autoBackupWifi,
     DateTime? lastBackupAt,
@@ -78,6 +81,7 @@ class AppSettings {
       defaultFastHours: defaultFastHours ?? this.defaultFastHours,
       soundCuesEnabled: soundCuesEnabled ?? this.soundCuesEnabled,
       ttsEnabled: ttsEnabled ?? this.ttsEnabled,
+      ttsLocale: ttsLocale ?? this.ttsLocale,
       geminiModel: geminiModel ?? this.geminiModel,
       autoBackupWifi: autoBackupWifi ?? this.autoBackupWifi,
       lastBackupAt: clearLastBackup ? null : (lastBackupAt ?? this.lastBackupAt),
@@ -95,6 +99,7 @@ class AppSettings {
         'default_fast_hours': defaultFastHours.toString(),
         'sound_cues_enabled': soundCuesEnabled ? '1' : '0',
         'tts_enabled': ttsEnabled ? '1' : '0',
+        'tts_locale': ttsLocale,
         'gemini_model': geminiModel,
         'auto_backup_wifi': autoBackupWifi ? '1' : '0',
         'last_backup_at': lastBackupAt?.toIso8601String() ?? '',
@@ -126,6 +131,9 @@ class AppSettings {
       defaultFastHours: double.tryParse(map['default_fast_hours'] ?? '') ?? 16,
       soundCuesEnabled: (map['sound_cues_enabled'] ?? '1') != '0',
       ttsEnabled: (map['tts_enabled'] ?? '1') != '0',
+      ttsLocale: (map['tts_locale']?.isNotEmpty ?? false)
+          ? map['tts_locale']!
+          : 'en-IN',
       geminiModel: (map['gemini_model']?.isNotEmpty ?? false)
           ? map['gemini_model']!
           : 'gemini-helium',

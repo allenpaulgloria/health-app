@@ -16,7 +16,7 @@ class FoodScreen extends ConsumerWidget {
     int initialTab = 0,
   }) async {
     final date = ref.read(selectedFoodDateProvider);
-    final added = await Navigator.of(context).push<bool>(
+    await Navigator.of(context).push<bool>(
       MaterialPageRoute<bool>(
         builder: (_) => AddFoodScreen(
           date: date,
@@ -25,32 +25,6 @@ class FoodScreen extends ConsumerWidget {
         ),
       ),
     );
-    if (added == true && context.mounted) {
-      final now = DateTime.now();
-      final activeFast = ref.read(activeFastProvider);
-      final isToday =
-          VitalFormatters.dateKey(date) == VitalFormatters.dateKey(now);
-      if (activeFast != null && isToday && activeFast.reachedGoalAt(now)) {
-        final messenger = ScaffoldMessenger.of(context);
-        messenger.clearSnackBars();
-        messenger.showSnackBar(
-          SnackBar(
-            persist: false,
-            behavior: SnackBarBehavior.floating,
-            duration: const Duration(seconds: 5),
-            content: Text(
-              'Your ${activeFast.targetHours.toStringAsFixed(0)}h fast is complete.',
-            ),
-            action: SnackBarAction(
-              label: 'End Fast',
-              onPressed: () {
-                ref.read(fastSessionsProvider.notifier).endActiveFast();
-              },
-            ),
-          ),
-        );
-      }
-    }
   }
 
   Future<void> _editFoodLogSheet(

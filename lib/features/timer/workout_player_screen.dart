@@ -30,6 +30,7 @@ class _WorkoutPlayerScreenState extends ConsumerState<WorkoutPlayerScreen>
   bool _loggedCompletion = false;
   late bool _soundEnabled;
   late bool _ttsEnabled;
+  late String _ttsLocale;
 
   @override
   void initState() {
@@ -39,8 +40,9 @@ class _WorkoutPlayerScreenState extends ConsumerState<WorkoutPlayerScreen>
     final settings = ref.read(settingsProvider).valueOrNull ?? const AppSettings();
     _soundEnabled = settings.soundCuesEnabled;
     _ttsEnabled = settings.ttsEnabled;
+    _ttsLocale = settings.ttsLocale;
     WakelockPlus.enable();
-    _audio.initialize().then((_) {
+    _audio.initialize(locale: _ttsLocale).then((_) {
       if (mounted) _start();
     });
   }
@@ -79,6 +81,7 @@ class _WorkoutPlayerScreenState extends ConsumerState<WorkoutPlayerScreen>
         step,
         soundEnabled: _soundEnabled,
         ttsEnabled: _ttsEnabled,
+        locale: _ttsLocale,
       );
     }
     _timer?.cancel();
@@ -110,6 +113,7 @@ class _WorkoutPlayerScreenState extends ConsumerState<WorkoutPlayerScreen>
       _audio.announceComplete(
         soundEnabled: _soundEnabled,
         ttsEnabled: _ttsEnabled,
+        locale: _ttsLocale,
       );
       _logWorkoutCompletion();
       return;
@@ -121,6 +125,7 @@ class _WorkoutPlayerScreenState extends ConsumerState<WorkoutPlayerScreen>
         step,
         soundEnabled: _soundEnabled,
         ttsEnabled: _ttsEnabled,
+        locale: _ttsLocale,
       );
     } else if (_engine.remainingSeconds <= 3 && _engine.remainingSeconds >= 1) {
       _audio.playCountdownBeep(soundEnabled: _soundEnabled);

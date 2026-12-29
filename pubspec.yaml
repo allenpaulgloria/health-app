@@ -1,7 +1,7 @@
 name: health_app
 description: "VitalLog — All-in-one offline-first health tracker for macros, intermittent fasting, named-exercise interval workouts, and weight, with Google Drive backup."
 publish_to: 'none'
-version: 1.0.0+1
+version: 1.1.0+2
 
 environment:
   sdk: ^3.11.0

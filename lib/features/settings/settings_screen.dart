@@ -5,6 +5,7 @@ import '../../data/models/models.dart';
 import '../../providers/app_providers.dart';
 import '../../services/backup_service.dart';
 import '../../services/gemini_nutrition_service.dart';
+import '../timer/timer_audio_service.dart';
 
 class SettingsScreen extends ConsumerStatefulWidget {
   const SettingsScreen({super.key});
@@ -26,6 +27,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   bool _obscureApiKey = true;
   bool _busyBackup = false;
   String? _googleEmail;
+  final TimerAudioService _voicePreview = TimerAudioService();
 
   @override
   void initState() {
@@ -54,6 +56,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     _fatCtrl.dispose();
     _goalWeightCtrl.dispose();
     _apiKeyCtrl.dispose();
+    _voicePreview.dispose();
     super.dispose();
   }
 
@@ -369,6 +372,52 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                     onChanged: (v) => ref
                         .read(settingsProvider.notifier)
                         .updateSettings(settings.copyWith(ttsEnabled: v)),
+                  ),
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: DropdownButtonFormField<String>(
+                          initialValue: TimerAudioService
+                                  .supportedVoiceLocales
+                                  .containsKey(settings.ttsLocale)
+                              ? settings.ttsLocale
+                              : 'en-IN',
+                          decoration: const InputDecoration(
+                            labelText: 'Voice Accent',
+                          ),
+                          items: TimerAudioService
+                              .supportedVoiceLocales.entries
+                              .map(
+                                (e) => DropdownMenuItem(
+                                  value: e.key,
+                                  child: Text(e.value),
+                                ),
+                              )
+                              .toList(),
+                          onChanged: (val) {
+                            if (val != null) {
+                              ref
+                                  .read(settingsProvider.notifier)
+                                  .updateSettings(
+                                    settings.copyWith(ttsLocale: val),
+                                  );
+                            }
+                          },
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      FilledButton.tonalIcon(
+                        onPressed: () async {
+                          await _voicePreview.speakText(
+                            'Get ready. Next exercise: Push-Ups.',
+                            locale: settings.ttsLocale,
+                          );
+                        },
+                        icon: const Icon(Icons.volume_up_rounded, size: 18),
+                        label: const Text('Test'),
+                      ),
+                    ],
                   ),
                 ],
               ),
