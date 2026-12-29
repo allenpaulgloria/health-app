@@ -193,6 +193,16 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                 ),
               ),
             ),
+            const SizedBox(height: 18),
+            Center(
+              child: Text(
+                'Made by Big Boy',
+                style: theme.textTheme.labelSmall?.copyWith(
+                  color: scheme.onSurfaceVariant.withValues(alpha: 0.75),
+                  letterSpacing: 0.4,
+                ),
+              ),
+            ),
           ],
         ),
       ),

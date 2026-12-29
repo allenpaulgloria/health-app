@@ -711,6 +711,16 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               ),
             ),
           ),
+          const SizedBox(height: 24),
+          Center(
+            child: Text(
+              'VitalLog v1.2.0 • Made by Big Boy',
+              style: theme.textTheme.labelSmall?.copyWith(
+                color: scheme.onSurfaceVariant.withValues(alpha: 0.75),
+                letterSpacing: 0.4,
+              ),
+            ),
+          ),
         ],
       ),
     );

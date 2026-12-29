@@ -40,6 +40,12 @@ void main() {
     expect(find.text('Timer'), findsOneWidget);
     expect(find.text('Weight'), findsOneWidget);
 
+    await tester.scrollUntilVisible(
+      find.text('Made by Big Boy'),
+      200,
+    );
+    expect(find.text('Made by Big Boy'), findsOneWidget);
+
     await tester.tap(find.text('Timer'));
     await tester.pumpAndSettle();
     expect(find.text('Interval Workouts'), findsOneWidget);
