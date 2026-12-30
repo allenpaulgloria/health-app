@@ -1,10 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:intl/intl.dart';
 import '../../core/utils/formatters.dart';
 import '../../data/models/models.dart';
 import '../../providers/app_providers.dart';
 import '../../services/backup_service.dart';
 import '../../services/gemini_nutrition_service.dart';
+import '../../services/weigh_in_reminder_service.dart';
 import '../timer/timer_audio_service.dart';
 
 class SettingsScreen extends ConsumerStatefulWidget {
@@ -20,6 +22,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   final _carbsCtrl = TextEditingController();
   final _fatCtrl = TextEditingController();
   final _goalWeightCtrl = TextEditingController();
+  final _targetPaceCtrl = TextEditingController();
   final _apiKeyCtrl = TextEditingController();
 
   bool _loadedFields = false;
@@ -55,6 +58,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     _carbsCtrl.dispose();
     _fatCtrl.dispose();
     _goalWeightCtrl.dispose();
+    _targetPaceCtrl.dispose();
     _apiKeyCtrl.dispose();
     _voicePreview.dispose();
     super.dispose();
@@ -73,6 +77,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           : s.goalWeightKg!;
       _goalWeightCtrl.text = displayed.toStringAsFixed(1);
     }
+    final paceDisplayed = s.weightUnit == WeightUnit.lbs
+        ? s.targetWeeklyLossKg * 2.2046226218
+        : s.targetWeeklyLossKg;
+    _targetPaceCtrl.text = paceDisplayed.toStringAsFixed(1);
   }
 
   void _showSnack(String msg, {bool isError = false}) {
@@ -94,6 +102,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     final goalKg = goalRaw != null
         ? WeightLog.toKg(goalRaw, current.weightUnit)
         : null;
+    final paceRaw = double.tryParse(_targetPaceCtrl.text.trim());
+    final paceKg = paceRaw != null && paceRaw > 0
+        ? WeightLog.toKg(paceRaw, current.weightUnit).clamp(0.1, 5.0)
+        : current.targetWeeklyLossKg;
 
     await ref.read(settingsProvider.notifier).updateSettings(
           current.copyWith(
@@ -103,9 +115,40 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             dailyFat: fat.clamp(10, 500),
             goalWeightKg: goalKg,
             clearGoalWeight: goalKg == null,
+            targetWeeklyLossKg: paceKg,
           ),
         );
     _showSnack('Daily targets saved');
+  }
+
+  Future<void> _updateWeighInReminder(AppSettings next) async {
+    final svc = ref.read(weighInReminderServiceProvider);
+    if (next.weighInReminderEnabled) {
+      final permitted = await svc.requestPermissionIfNeeded();
+      if (!permitted) {
+        _showSnack(
+          'Notification permission denied. Enable it in Android Settings to receive weekly reminders.',
+          isError: true,
+        );
+        return;
+      }
+    }
+    await ref.read(settingsProvider.notifier).updateSettings(next);
+    await svc.syncSchedule(next);
+    if (next.weighInReminderEnabled) {
+      final dayName =
+          WeighInReminderService.weekdayLabels[next.weighInReminderWeekday] ??
+              'Sunday';
+      final t = TimeOfDay(
+        hour: next.weighInReminderHour,
+        minute: next.weighInReminderMinute,
+      );
+      if (mounted) {
+        _showSnack('Weekly weigh-in reminder set for $dayName at ${t.format(context)}');
+      }
+    } else {
+      _showSnack('Weekly weigh-in reminder disabled');
+    }
   }
 
   Future<void> _saveApiKey() async {
@@ -347,6 +390,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                                 : settings.goalWeightKg!;
                             _goalWeightCtrl.text = displayed.toStringAsFixed(1);
                           }
+                          final paceDisplayed = nextUnit == WeightUnit.lbs
+                              ? settings.targetWeeklyLossKg * 2.2046226218
+                              : settings.targetWeeklyLossKg;
+                          _targetPaceCtrl.text =
+                              paceDisplayed.toStringAsFixed(1);
                           ref.read(settingsProvider.notifier).updateSettings(
                                 settings.copyWith(weightUnit: nextUnit),
                               );
@@ -485,12 +533,173 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                       ),
                     ],
                   ),
+                  const SizedBox(height: 12),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: TextField(
+                          controller: _targetPaceCtrl,
+                          keyboardType: const TextInputType.numberWithOptions(
+                            decimal: true,
+                          ),
+                          decoration: InputDecoration(
+                            labelText:
+                                'Target Loss (${settings.weightUnit.name}/wk)',
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          onPressed: () async {
+                            final picked = await showDatePicker(
+                              context: context,
+                              initialDate:
+                                  settings.weightPaceStartDate ?? DateTime.now(),
+                              firstDate: DateTime(2020),
+                              lastDate: DateTime.now(),
+                            );
+                            if (picked != null) {
+                              await ref
+                                  .read(settingsProvider.notifier)
+                                  .updateSettings(
+                                    settings.copyWith(
+                                      weightPaceStartDate: picked,
+                                    ),
+                                  );
+                            }
+                          },
+                          icon: const Icon(Icons.event_rounded, size: 16),
+                          label: Text(
+                            settings.weightPaceStartDate != null
+                                ? 'Start: ${DateFormat('MMM d').format(settings.weightPaceStartDate!)}'
+                                : 'Pace Start Date',
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  if (settings.weightPaceStartDate != null)
+                    Align(
+                      alignment: Alignment.centerRight,
+                      child: TextButton(
+                        onPressed: () => ref
+                            .read(settingsProvider.notifier)
+                            .updateSettings(
+                              settings.copyWith(clearWeightPaceStartDate: true),
+                            ),
+                        child: const Text('Reset Pace Start Date'),
+                      ),
+                    ),
                   const SizedBox(height: 14),
                   SizedBox(
                     width: double.infinity,
                     child: FilledButton(
                       onPressed: () => _saveGoals(settings),
                       child: const Text('Save Targets'),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 18),
+
+          // ---- Weekly Weigh-In Reminder ----
+          _SectionTitle('Weekly Weigh-In Reminder'),
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  SwitchListTile.adaptive(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('Weekly Push Notification'),
+                    subtitle: const Text(
+                      'Remind me once a week to log my weigh-in',
+                    ),
+                    value: settings.weighInReminderEnabled,
+                    onChanged: (v) => _updateWeighInReminder(
+                      settings.copyWith(weighInReminderEnabled: v),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: DropdownButtonFormField<int>(
+                          initialValue: settings.weighInReminderWeekday,
+                          decoration: const InputDecoration(labelText: 'Day'),
+                          items: WeighInReminderService.weekdayLabels.entries
+                              .map(
+                                (e) => DropdownMenuItem(
+                                  value: e.key,
+                                  child: Text(e.value),
+                                ),
+                              )
+                              .toList(),
+                          onChanged: (val) {
+                            if (val != null) {
+                              _updateWeighInReminder(
+                                settings.copyWith(weighInReminderWeekday: val),
+                              );
+                            }
+                          },
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          onPressed: () async {
+                            final picked = await showTimePicker(
+                              context: context,
+                              initialTime: TimeOfDay(
+                                hour: settings.weighInReminderHour,
+                                minute: settings.weighInReminderMinute,
+                              ),
+                            );
+                            if (picked != null) {
+                              await _updateWeighInReminder(
+                                settings.copyWith(
+                                  weighInReminderHour: picked.hour,
+                                  weighInReminderMinute: picked.minute,
+                                ),
+                              );
+                            }
+                          },
+                          icon: const Icon(Icons.access_time_rounded, size: 18),
+                          label: Text(
+                            TimeOfDay(
+                              hour: settings.weighInReminderHour,
+                              minute: settings.weighInReminderMinute,
+                            ).format(context),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: TextButton.icon(
+                      onPressed: () async {
+                        try {
+                          await ref
+                              .read(weighInReminderServiceProvider)
+                              .sendTestNotification();
+                          _showSnack('Test notification sent');
+                        } catch (e) {
+                          _showSnack(
+                            e.toString().replaceFirst('Bad state: ', ''),
+                            isError: true,
+                          );
+                        }
+                      },
+                      icon: const Icon(Icons.notifications_active_outlined,
+                          size: 18),
+                      label: const Text('Send Test'),
                     ),
                   ),
                 ],
@@ -714,7 +923,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           const SizedBox(height: 24),
           Center(
             child: Text(
-              'Big Boy v1.3.0 • Made by Big Boy',
+              'Big Boy v1.4.0 • Made by Big Boy',
               style: theme.textTheme.labelSmall?.copyWith(
                 color: scheme.onSurfaceVariant.withValues(alpha: 0.75),
                 letterSpacing: 0.4,

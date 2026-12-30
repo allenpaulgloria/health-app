@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/formatters.dart';
+import '../../core/utils/weekly_analytics.dart';
 import '../../data/models/models.dart';
 import '../../providers/app_providers.dart';
 import '../settings/settings_screen.dart';
@@ -41,14 +42,34 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
     final scheme = theme.colorScheme;
     final settings = ref.watch(settingsProvider).valueOrNull ?? const AppSettings();
     final todayLogs = ref.watch(todayFoodLogsProvider).valueOrNull ?? const [];
+    final weeklyFoodLogs =
+        ref.watch(weeklyFoodLogsProvider).valueOrNull ?? const [];
     final totals = MacroTotals.fromLogs(todayLogs);
     final activeFast = ref.watch(activeFastProvider);
+    final fastSessions =
+        ref.watch(fastSessionsProvider).valueOrNull ?? const <FastSession>[];
     final weightLogs = ref.watch(weightLogsProvider).valueOrNull ?? const [];
     final workouts = ref.watch(workoutsProvider).valueOrNull ?? const [];
     final workoutLogs = ref.watch(workoutLogsProvider).valueOrNull ?? const [];
 
     final latestWeight = weightLogs.isNotEmpty ? weightLogs.first : null;
     final delta7d = WeightAnalytics.deltaOverDays(weightLogs, 7);
+
+    final weeklyDiet = WeeklyDietReport.compute(
+      weeklyFoodLogs,
+      settings,
+      now: _now,
+    );
+    final weightPace = WeightPaceReport.compute(
+      weightLogs,
+      targetLossKgPerWeek: settings.targetWeeklyLossKg,
+      startDate: settings.weightPaceStartDate,
+    );
+    final weeklyConsistency = WeeklyConsistencyReport.compute(
+      workoutLogs: workoutLogs,
+      fastSessions: fastSessions,
+      now: _now,
+    );
 
     return Scaffold(
       appBar: AppBar(
@@ -144,7 +165,39 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                 );
               },
             ),
+            const SizedBox(height: 22),
+
+            // ---- This Week Insights Section ----
+            Padding(
+              padding: const EdgeInsets.only(left: 4, bottom: 10),
+              child: Text(
+                'This Week',
+                style: theme.textTheme.titleMedium?.copyWith(
+                  fontWeight: FontWeight.w800,
+                  letterSpacing: -0.2,
+                ),
+              ),
+            ),
+            _WeeklyDietCard(
+              report: weeklyDiet,
+              settings: settings,
+              onTap: () => ref.read(selectedTabProvider.notifier).state = 1,
+            ),
             const SizedBox(height: 14),
+            _WeightPaceCard(
+              report: weightPace,
+              unit: settings.weightUnit,
+              onTap: () => ref.read(selectedTabProvider.notifier).state = 4,
+            ),
+            const SizedBox(height: 14),
+            _WeeklyConsistencyCard(
+              report: weeklyConsistency,
+              onOpenTimer: () =>
+                  ref.read(selectedTabProvider.notifier).state = 3,
+              onOpenFasting: () =>
+                  ref.read(selectedTabProvider.notifier).state = 2,
+            ),
+            const SizedBox(height: 16),
 
             // ---- Backup Status Pill ----
             InkWell(
@@ -672,6 +725,458 @@ class _WorkoutSummaryCard extends StatelessWidget {
               ],
             ],
           ),
+        ),
+      ),
+    );
+  }
+}
+
+class _WeeklyDietCard extends StatelessWidget {
+  final WeeklyDietReport report;
+  final AppSettings settings;
+  final VoidCallback onTap;
+
+  const _WeeklyDietCard({
+    required this.report,
+    required this.settings,
+    required this.onTap,
+  });
+
+  Color _statusColor(DietMetricStatus status, ColorScheme scheme) {
+    return switch (status) {
+      DietMetricStatus.onTrack => VitalColors.phaseWork,
+      DietMetricStatus.high => VitalColors.carbs,
+      DietMetricStatus.low => VitalColors.fat,
+    };
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+
+    return Card(
+      child: InkWell(
+        borderRadius: BorderRadius.circular(18),
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Row(
+                    children: [
+                      Icon(
+                        Icons.insights_rounded,
+                        color: scheme.primary,
+                        size: 20,
+                      ),
+                      const SizedBox(width: 8),
+                      Text(
+                        'How Is My Diet This Week?',
+                        style: theme.textTheme.titleMedium?.copyWith(
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+              const SizedBox(height: 2),
+              Text(
+                report.hasData
+                    ? 'Last 7 completed days • ${report.daysLogged}/7 days logged'
+                    : 'Last 7 completed days (excludes incomplete Today)',
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: scheme.onSurfaceVariant,
+                ),
+              ),
+              const SizedBox(height: 12),
+              if (!report.hasData)
+                Text(
+                  'Log food for a completed day to see your weekly macro scorecard.',
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: scheme.onSurfaceVariant,
+                  ),
+                )
+              else ...[
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: report.verdicts.map((v) {
+                    final color = _statusColor(v.status, scheme);
+                    return Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 5,
+                      ),
+                      decoration: BoxDecoration(
+                        color: color.withValues(alpha: 0.14),
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: Text(
+                        v.label,
+                        style: theme.textTheme.labelSmall?.copyWith(
+                          color: color,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    );
+                  }).toList(),
+                ),
+                const SizedBox(height: 14),
+                _WeeklyAvgBar(
+                  label: 'Calories',
+                  avg: report.avgCalories,
+                  goal: settings.dailyCalories.toDouble(),
+                  unit: 'kcal',
+                  color: VitalColors.calories,
+                ),
+                const SizedBox(height: 8),
+                _WeeklyAvgBar(
+                  label: 'Protein',
+                  avg: report.avgProtein,
+                  goal: settings.dailyProtein,
+                  unit: 'g',
+                  color: VitalColors.protein,
+                ),
+                const SizedBox(height: 8),
+                _WeeklyAvgBar(
+                  label: 'Carbs',
+                  avg: report.avgCarbs,
+                  goal: settings.dailyCarbs,
+                  unit: 'g',
+                  color: VitalColors.carbs,
+                ),
+                const SizedBox(height: 8),
+                _WeeklyAvgBar(
+                  label: 'Fat',
+                  avg: report.avgFat,
+                  goal: settings.dailyFat,
+                  unit: 'g',
+                  color: VitalColors.fat,
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _WeeklyAvgBar extends StatelessWidget {
+  final String label;
+  final double avg;
+  final double goal;
+  final String unit;
+  final Color color;
+
+  const _WeeklyAvgBar({
+    required this.label,
+    required this.avg,
+    required this.goal,
+    required this.unit,
+    required this.color,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final pct = goal > 0 ? (avg / goal).clamp(0.0, 1.0) : 0.0;
+    final suffix = unit == 'kcal' ? ' kcal/d' : 'g/d';
+    final goalSuffix = unit == 'kcal' ? '' : 'g';
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Text(label, style: theme.textTheme.labelMedium),
+            Text(
+              '${avg.round()}$suffix  /  ${goal.round()}$goalSuffix',
+              style: theme.textTheme.labelSmall?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 4),
+        ClipRRect(
+          borderRadius: BorderRadius.circular(6),
+          child: LinearProgressIndicator(
+            value: pct,
+            minHeight: 6,
+            backgroundColor: theme.colorScheme.surfaceContainerHighest,
+            valueColor: AlwaysStoppedAnimation(color),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _WeightPaceCard extends StatelessWidget {
+  final WeightPaceReport report;
+  final WeightUnit unit;
+  final VoidCallback onTap;
+
+  const _WeightPaceCard({
+    required this.report,
+    required this.unit,
+    required this.onTap,
+  });
+
+  double _toUnit(double kg) =>
+      unit == WeightUnit.lbs ? kg * 2.2046226218 : kg;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final unitSuffix = '${unit.name}/wk';
+    final targetDisplay = _toUnit(report.targetLossKgPerWeek).toStringAsFixed(1);
+
+    final (String badgeText, Color badgeColor) = switch (report.status) {
+      WeightPaceStatus.baseline => ('Baseline', scheme.primary),
+      WeightPaceStatus.onPace => ('On pace', VitalColors.phaseWork),
+      WeightPaceStatus.slower => ('Behind target', VitalColors.carbs),
+      WeightPaceStatus.maintaining => ('Maintaining', scheme.secondary),
+      WeightPaceStatus.gaining => ('Gaining', VitalColors.fat),
+    };
+
+    String headline;
+    if (report.isBaselinePending) {
+      headline = 'Target: -$targetDisplay $unitSuffix';
+    } else {
+      final actualLoss = _toUnit(report.actualLossKgPerWeek!);
+      final sign = actualLoss >= 0 ? '-' : '+';
+      headline = '$sign${actualLoss.abs().toStringAsFixed(2)} $unitSuffix';
+    }
+
+    final detailParts = <String>[];
+    if (report.isBaselinePending) {
+      if (report.weighInCount == 0) {
+        detailParts.add('Log your first weigh-in to start tracking');
+      } else {
+        final dayNum = report.spanDays.floor() + 1;
+        detailParts.add('Building 7-day trend (Day $dayNum)');
+        if (report.totalChangeKg != null) {
+          detailParts.add(
+            '${VitalFormatters.weightDelta(report.totalChangeKg!, unit)} so far',
+          );
+        }
+      }
+    } else {
+      detailParts.add('Target: -$targetDisplay $unitSuffix');
+      if (report.totalChangeKg != null) {
+        detailParts.add(
+          'Net: ${VitalFormatters.weightDelta(report.totalChangeKg!, unit)} over ${report.spanDays.round()}d',
+        );
+      }
+    }
+    if (report.effectiveStartDate != null && report.weighInCount > 0) {
+      detailParts.add(
+        'Since ${DateFormat('MMM d').format(report.effectiveStartDate!)}',
+      );
+    }
+
+    return Card(
+      child: InkWell(
+        borderRadius: BorderRadius.circular(18),
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Row(
+                    children: [
+                      Icon(
+                        Icons.trending_down_rounded,
+                        color: badgeColor,
+                        size: 20,
+                      ),
+                      const SizedBox(width: 8),
+                      Text(
+                        'Weight Loss Pace',
+                        style: theme.textTheme.titleMedium?.copyWith(
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ],
+                  ),
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 4,
+                    ),
+                    decoration: BoxDecoration(
+                      color: badgeColor.withValues(alpha: 0.14),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Text(
+                      badgeText,
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        color: badgeColor,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              Text(
+                headline,
+                style: theme.textTheme.headlineSmall?.copyWith(
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                detailParts.join(' • '),
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: scheme.onSurfaceVariant,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _WeeklyConsistencyCard extends StatelessWidget {
+  final WeeklyConsistencyReport report;
+  final VoidCallback onOpenTimer;
+  final VoidCallback onOpenFasting;
+
+  const _WeeklyConsistencyCard({
+    required this.report,
+    required this.onOpenTimer,
+    required this.onOpenFasting,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Icon(
+                  Icons.bolt_rounded,
+                  color: VitalColors.phaseWork,
+                  size: 20,
+                ),
+                const SizedBox(width: 8),
+                Text(
+                  'Workouts & Fasting (7d)',
+                  style: theme.textTheme.titleMedium?.copyWith(
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                Expanded(
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(12),
+                    onTap: onOpenTimer,
+                    child: Container(
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: scheme.surfaceContainerLow,
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Workouts',
+                            style: theme.textTheme.labelSmall?.copyWith(
+                              color: scheme.onSurfaceVariant,
+                            ),
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            '${report.workoutsCompleted}',
+                            style: theme.textTheme.titleLarge?.copyWith(
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                          Text(
+                            report.totalWorkoutSeconds > 0
+                                ? '${VitalFormatters.compactDuration(report.totalWorkoutSeconds)} active'
+                                : 'No sessions yet',
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: scheme.onSurfaceVariant,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(12),
+                    onTap: onOpenFasting,
+                    child: Container(
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: scheme.surfaceContainerLow,
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Fasts Completed',
+                            style: theme.textTheme.labelSmall?.copyWith(
+                              color: scheme.onSurfaceVariant,
+                            ),
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            '${report.completedFasts}',
+                            style: theme.textTheme.titleLarge?.copyWith(
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                          Text(
+                            report.completedFasts > 0
+                                ? 'avg ${VitalFormatters.compactDuration(report.averageFastDuration.inSeconds)}'
+                                : 'No fasts yet',
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: scheme.onSurfaceVariant,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ],
         ),
       ),
     );

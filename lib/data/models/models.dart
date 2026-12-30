@@ -26,6 +26,8 @@ class AppSettings {
   final double dailyFat;
   final WeightUnit weightUnit;
   final double? goalWeightKg;
+  final double targetWeeklyLossKg;
+  final DateTime? weightPaceStartDate;
   final ThemeMode themeMode;
   final double defaultFastHours;
   final bool soundCuesEnabled;
@@ -34,6 +36,10 @@ class AppSettings {
   final String geminiModel;
   final bool autoBackupWifi;
   final DateTime? lastBackupAt;
+  final bool weighInReminderEnabled;
+  final int weighInReminderWeekday; // 1 = Mon ... 7 = Sun
+  final int weighInReminderHour;
+  final int weighInReminderMinute;
 
   const AppSettings({
     this.dailyCalories = 2000,
@@ -42,6 +48,8 @@ class AppSettings {
     this.dailyFat = 65,
     this.weightUnit = WeightUnit.kg,
     this.goalWeightKg,
+    this.targetWeeklyLossKg = 1.0,
+    this.weightPaceStartDate,
     this.themeMode = ThemeMode.system,
     this.defaultFastHours = 16,
     this.soundCuesEnabled = true,
@@ -50,6 +58,10 @@ class AppSettings {
     this.geminiModel = 'gemini-helium',
     this.autoBackupWifi = false,
     this.lastBackupAt,
+    this.weighInReminderEnabled = false,
+    this.weighInReminderWeekday = DateTime.sunday,
+    this.weighInReminderHour = 8,
+    this.weighInReminderMinute = 0,
   });
 
   AppSettings copyWith({
@@ -60,6 +72,9 @@ class AppSettings {
     WeightUnit? weightUnit,
     double? goalWeightKg,
     bool clearGoalWeight = false,
+    double? targetWeeklyLossKg,
+    DateTime? weightPaceStartDate,
+    bool clearWeightPaceStartDate = false,
     ThemeMode? themeMode,
     double? defaultFastHours,
     bool? soundCuesEnabled,
@@ -69,6 +84,10 @@ class AppSettings {
     bool? autoBackupWifi,
     DateTime? lastBackupAt,
     bool clearLastBackup = false,
+    bool? weighInReminderEnabled,
+    int? weighInReminderWeekday,
+    int? weighInReminderHour,
+    int? weighInReminderMinute,
   }) {
     return AppSettings(
       dailyCalories: dailyCalories ?? this.dailyCalories,
@@ -77,6 +96,10 @@ class AppSettings {
       dailyFat: dailyFat ?? this.dailyFat,
       weightUnit: weightUnit ?? this.weightUnit,
       goalWeightKg: clearGoalWeight ? null : (goalWeightKg ?? this.goalWeightKg),
+      targetWeeklyLossKg: targetWeeklyLossKg ?? this.targetWeeklyLossKg,
+      weightPaceStartDate: clearWeightPaceStartDate
+          ? null
+          : (weightPaceStartDate ?? this.weightPaceStartDate),
       themeMode: themeMode ?? this.themeMode,
       defaultFastHours: defaultFastHours ?? this.defaultFastHours,
       soundCuesEnabled: soundCuesEnabled ?? this.soundCuesEnabled,
@@ -85,6 +108,13 @@ class AppSettings {
       geminiModel: geminiModel ?? this.geminiModel,
       autoBackupWifi: autoBackupWifi ?? this.autoBackupWifi,
       lastBackupAt: clearLastBackup ? null : (lastBackupAt ?? this.lastBackupAt),
+      weighInReminderEnabled:
+          weighInReminderEnabled ?? this.weighInReminderEnabled,
+      weighInReminderWeekday:
+          weighInReminderWeekday ?? this.weighInReminderWeekday,
+      weighInReminderHour: weighInReminderHour ?? this.weighInReminderHour,
+      weighInReminderMinute:
+          weighInReminderMinute ?? this.weighInReminderMinute,
     );
   }
 
@@ -95,6 +125,8 @@ class AppSettings {
         'daily_fat': dailyFat.toString(),
         'weight_unit': weightUnit.name,
         'goal_weight_kg': goalWeightKg?.toString() ?? '',
+        'target_weekly_loss_kg': targetWeeklyLossKg.toString(),
+        'weight_pace_start_date': weightPaceStartDate?.toIso8601String() ?? '',
         'theme_mode': themeMode.name,
         'default_fast_hours': defaultFastHours.toString(),
         'sound_cues_enabled': soundCuesEnabled ? '1' : '0',
@@ -103,6 +135,10 @@ class AppSettings {
         'gemini_model': geminiModel,
         'auto_backup_wifi': autoBackupWifi ? '1' : '0',
         'last_backup_at': lastBackupAt?.toIso8601String() ?? '',
+        'weigh_in_reminder_enabled': weighInReminderEnabled ? '1' : '0',
+        'weigh_in_reminder_weekday': weighInReminderWeekday.toString(),
+        'weigh_in_reminder_hour': weighInReminderHour.toString(),
+        'weigh_in_reminder_minute': weighInReminderMinute.toString(),
       };
 
   static AppSettings fromKeyValueMap(Map<String, String> map) {
@@ -119,6 +155,7 @@ class AppSettings {
 
     final goalRaw = map['goal_weight_kg'];
     final lastBackupRaw = map['last_backup_at'];
+    final paceStartRaw = map['weight_pace_start_date'];
     return AppSettings(
       dailyCalories: int.tryParse(map['daily_calories'] ?? '') ?? 2000,
       dailyProtein: double.tryParse(map['daily_protein'] ?? '') ?? 140,
@@ -127,6 +164,11 @@ class AppSettings {
       weightUnit: map['weight_unit'] == 'lbs' ? WeightUnit.lbs : WeightUnit.kg,
       goalWeightKg:
           (goalRaw != null && goalRaw.isNotEmpty) ? double.tryParse(goalRaw) : null,
+      targetWeeklyLossKg:
+          double.tryParse(map['target_weekly_loss_kg'] ?? '') ?? 1.0,
+      weightPaceStartDate: (paceStartRaw != null && paceStartRaw.isNotEmpty)
+          ? DateTime.tryParse(paceStartRaw)
+          : null,
       themeMode: parseTheme(map['theme_mode']),
       defaultFastHours: double.tryParse(map['default_fast_hours'] ?? '') ?? 16,
       soundCuesEnabled: (map['sound_cues_enabled'] ?? '1') != '0',
@@ -141,6 +183,16 @@ class AppSettings {
       lastBackupAt: (lastBackupRaw != null && lastBackupRaw.isNotEmpty)
           ? DateTime.tryParse(lastBackupRaw)
           : null,
+      weighInReminderEnabled: map['weigh_in_reminder_enabled'] == '1',
+      weighInReminderWeekday:
+          (int.tryParse(map['weigh_in_reminder_weekday'] ?? '') ??
+                  DateTime.sunday)
+              .clamp(1, 7),
+      weighInReminderHour:
+          (int.tryParse(map['weigh_in_reminder_hour'] ?? '') ?? 8).clamp(0, 23),
+      weighInReminderMinute:
+          (int.tryParse(map['weigh_in_reminder_minute'] ?? '') ?? 0)
+              .clamp(0, 59),
     );
   }
 }

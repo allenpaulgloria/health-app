@@ -413,6 +413,20 @@ class AppDatabase {
     return rows.map(FoodLog.fromMap).toList();
   }
 
+  Future<List<FoodLog>> getFoodLogsForDateRange(
+    String startDate,
+    String endDate,
+  ) async {
+    final db = await database;
+    final rows = await db.query(
+      'food_logs',
+      where: 'date >= ? AND date <= ?',
+      whereArgs: [startDate, endDate],
+      orderBy: 'date ASC, logged_at ASC',
+    );
+    return rows.map(FoodLog.fromMap).toList();
+  }
+
   Future<int> insertFoodLog(FoodLog log) async {
     final db = await database;
     final id = await db.insert('food_logs', log.toMap());

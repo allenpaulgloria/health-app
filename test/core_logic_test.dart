@@ -1,10 +1,14 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:health_app/core/utils/formatters.dart';
+import 'package:health_app/core/utils/weekly_analytics.dart';
 import 'package:health_app/data/db/app_database.dart';
 import 'package:health_app/data/models/models.dart';
 import 'package:health_app/features/timer/interval_timer_engine.dart';
 import 'package:health_app/services/gemini_nutrition_service.dart';
+import 'package:health_app/services/weigh_in_reminder_service.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
+import 'package:timezone/data/latest_all.dart' as tz_data;
+import 'package:timezone/timezone.dart' as tz;
 
 void main() {
   setUpAll(() {
@@ -309,6 +313,207 @@ void main() {
       expect(updated105.calories, 450);
 
       await db.close();
+    });
+  });
+
+  group('WeeklyAnalytics & WeighInReminderService', () {
+    test('WeeklyDietReport excludes Today, skips unlogged days, applies smart rules', () {
+      final now = DateTime(2026, 12, 30, 10, 0); // Today is Dec 30
+      const settings = AppSettings(
+        dailyCalories: 2000,
+        dailyProtein: 140,
+        dailyCarbs: 200,
+        dailyFat: 65,
+      );
+      final logs = [
+        // Today (Dec 30) — MUST be excluded
+        FoodLog(
+          date: '2026-12-30',
+          mealType: MealType.breakfast,
+          foodName: 'Coffee',
+          calories: 100,
+          protein: 5,
+          carbs: 10,
+          fat: 2,
+          loggedAt: now,
+        ),
+        // Yesterday (Dec 29) — low protein (100g), high carbs (260g)
+        FoodLog(
+          date: '2026-12-29',
+          mealType: MealType.lunch,
+          foodName: 'Meal A',
+          calories: 2050,
+          protein: 100,
+          carbs: 260,
+          fat: 60,
+          loggedAt: DateTime(2026, 12, 29, 13),
+        ),
+        // Dec 27 — also low protein (110g), high carbs (240g)
+        FoodLog(
+          date: '2026-12-27',
+          mealType: MealType.dinner,
+          foodName: 'Meal B',
+          calories: 1950,
+          protein: 110,
+          carbs: 240,
+          fat: 62,
+          loggedAt: DateTime(2026, 12, 27, 19),
+        ),
+        // Outside 7-day window (Dec 20) — MUST be excluded
+        FoodLog(
+          date: '2026-12-20',
+          mealType: MealType.dinner,
+          foodName: 'Old Meal',
+          calories: 4000,
+          protein: 200,
+          carbs: 500,
+          fat: 150,
+          loggedAt: DateTime(2026, 12, 20, 19),
+        ),
+      ];
+
+      final report = WeeklyDietReport.compute(logs, settings, now: now);
+      expect(report.daysLogged, 2);
+      expect(report.avgCalories, closeTo(2000, 0.1));
+      expect(report.avgProtein, closeTo(105, 0.1));
+      expect(report.avgCarbs, closeTo(250, 0.1));
+      expect(report.caloriesStatus, DietMetricStatus.onTrack);
+      expect(report.proteinStatus, DietMetricStatus.low);
+      expect(report.carbsStatus, DietMetricStatus.high);
+      expect(report.fatStatus, DietMetricStatus.onTrack);
+      expect(report.verdicts.any((v) => v.label.contains('Protein low')), isTrue);
+      expect(report.verdicts.any((v) => v.label.contains('Carbs high')), isTrue);
+    });
+
+    test('WeeklyDietReport treats extra protein as on-track', () {
+      final now = DateTime(2026, 12, 30, 10, 0);
+      const settings = AppSettings(
+        dailyCalories: 2000,
+        dailyProtein: 140,
+        dailyCarbs: 200,
+        dailyFat: 65,
+      );
+      final logs = [
+        FoodLog(
+          date: '2026-12-29',
+          mealType: MealType.dinner,
+          foodName: 'High Protein Day',
+          calories: 1980,
+          protein: 190,
+          carbs: 160,
+          fat: 55,
+          loggedAt: DateTime(2026, 12, 29, 18),
+        ),
+      ];
+      final report = WeeklyDietReport.compute(logs, settings, now: now);
+      expect(report.proteinStatus, DietMetricStatus.onTrack);
+      expect(report.verdicts.single.label, 'All macros on track');
+    });
+
+    test('WeightPaceReport handles baseline mode, startDate filter, and OLS trend', () {
+      // < 7 days -> baseline pending
+      final earlyLogs = [
+        WeightLog(weightKg: 85.0, loggedAt: DateTime(2026, 12, 26)),
+        WeightLog(weightKg: 84.5, loggedAt: DateTime(2026, 12, 29)),
+      ];
+      final early = WeightPaceReport.compute(
+        earlyLogs,
+        targetLossKgPerWeek: 1.0,
+      );
+      expect(early.isBaselinePending, isTrue);
+      expect(early.targetLossKgPerWeek, 1.0);
+      expect(early.totalChangeKg, closeTo(-0.5, 0.01));
+
+      // >= 7 days with an old pre-move weigh-in filtered out via startDate
+      final fullLogs = [
+        WeightLog(weightKg: 95.0, loggedAt: DateTime(2026, 11, 1)), // pre-move
+        WeightLog(weightKg: 85.0, loggedAt: DateTime(2026, 12, 1)),
+        WeightLog(weightKg: 84.0, loggedAt: DateTime(2026, 12, 8)),
+        WeightLog(weightKg: 83.0, loggedAt: DateTime(2026, 12, 15)),
+      ];
+      final pace = WeightPaceReport.compute(
+        fullLogs,
+        targetLossKgPerWeek: 1.0,
+        startDate: DateTime(2026, 12, 1),
+      );
+      expect(pace.isBaselinePending, isFalse);
+      expect(pace.weighInCount, 3);
+      expect(pace.actualLossKgPerWeek, closeTo(1.0, 0.01));
+      expect(pace.status, WeightPaceStatus.onPace);
+    });
+
+    test('WeeklyConsistencyReport aggregates 7-day workouts and completed fasts', () {
+      final now = DateTime(2026, 12, 30, 12);
+      final workouts = [
+        WorkoutLog(
+          workoutName: 'HIIT',
+          completedAt: DateTime(2026, 12, 29, 8),
+          totalDurationSeconds: 1200,
+        ),
+        WorkoutLog(
+          workoutName: 'Core',
+          completedAt: DateTime(2026, 12, 25, 8),
+          totalDurationSeconds: 600,
+        ),
+        WorkoutLog(
+          workoutName: 'Old',
+          completedAt: DateTime(2026, 12, 10, 8),
+          totalDurationSeconds: 1800,
+        ),
+      ];
+      final fasts = [
+        FastSession(
+          startTime: DateTime(2026, 12, 28, 20),
+          endTime: DateTime(2026, 12, 29, 12),
+          targetHours: 16,
+        ),
+        FastSession(
+          startTime: DateTime(2026, 12, 29, 20), // active, excluded
+          targetHours: 16,
+        ),
+      ];
+      final consistency = WeeklyConsistencyReport.compute(
+        workoutLogs: workouts,
+        fastSessions: fasts,
+        now: now,
+      );
+      expect(consistency.workoutsCompleted, 2);
+      expect(consistency.totalWorkoutSeconds, 1800);
+      expect(consistency.completedFasts, 1);
+      expect(consistency.averageFastDuration, const Duration(hours: 16));
+    });
+
+    test('AppSettings serializes new dashboard & reminder fields and schedules next weekday', () {
+      final original = AppSettings(
+        targetWeeklyLossKg: 1.25,
+        weightPaceStartDate: DateTime(2026, 12, 30),
+        weighInReminderEnabled: true,
+        weighInReminderWeekday: DateTime.monday,
+        weighInReminderHour: 7,
+        weighInReminderMinute: 30,
+      );
+      final restored = AppSettings.fromKeyValueMap(original.toKeyValueMap());
+      expect(restored.targetWeeklyLossKg, 1.25);
+      expect(restored.weightPaceStartDate, DateTime(2026, 12, 30));
+      expect(restored.weighInReminderEnabled, isTrue);
+      expect(restored.weighInReminderWeekday, DateTime.monday);
+      expect(restored.weighInReminderHour, 7);
+      expect(restored.weighInReminderMinute, 30);
+
+      tz_data.initializeTimeZones();
+      tz.setLocalLocation(tz.UTC);
+      // Dec 30, 2026 is Wednesday -> next Sunday 08:00 is Jan 3, 2027 08:00
+      final nextSun = WeighInReminderService.nextInstanceOfWeekdayTime(
+        weekday: DateTime.sunday,
+        hour: 8,
+        minute: 0,
+        now: tz.TZDateTime(tz.UTC, 2026, 12, 30, 12, 0),
+      );
+      expect(nextSun.weekday, DateTime.sunday);
+      expect(nextSun.year, 2027);
+      expect(nextSun.month, 1);
+      expect(nextSun.day, 3);
+      expect(nextSun.hour, 8);
     });
   });
 }

@@ -41,6 +41,19 @@ void main() {
     expect(find.text('Weight'), findsOneWidget);
 
     await tester.scrollUntilVisible(
+      find.text('This Week'),
+      200,
+    );
+    expect(find.text('This Week'), findsOneWidget);
+    expect(find.text('How Is My Diet This Week?'), findsOneWidget);
+
+    await tester.scrollUntilVisible(
+      find.text('Weight Loss Pace'),
+      200,
+    );
+    expect(find.text('Weight Loss Pace'), findsOneWidget);
+
+    await tester.scrollUntilVisible(
       find.text('Made by Big Boy'),
       200,
     );

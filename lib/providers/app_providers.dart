@@ -5,6 +5,7 @@ import '../data/models/models.dart';
 import '../services/backup_service.dart';
 import '../services/gemini_nutrition_service.dart';
 import '../services/open_food_facts_service.dart';
+import '../services/weigh_in_reminder_service.dart';
 
 final databaseProvider = Provider<AppDatabase>((ref) {
   final db = AppDatabase();
@@ -22,6 +23,10 @@ final geminiNutritionProvider = Provider<GeminiNutritionService>(
 
 final backupServiceProvider = Provider<BackupService>(
   (ref) => BackupService(ref.watch(databaseProvider)),
+);
+
+final weighInReminderServiceProvider = Provider<WeighInReminderService>(
+  (ref) => WeighInReminderService(),
 );
 
 final selectedTabProvider = StateProvider<int>((ref) => 0);
@@ -67,6 +72,7 @@ class FoodLogsNotifier extends AsyncNotifier<List<FoodLog>> {
     await db.insertFoodLog(log);
     ref.invalidateSelf();
     ref.invalidate(todayFoodLogsProvider);
+    ref.invalidate(weeklyFoodLogsProvider);
   }
 
   Future<void> addMultipleLogs(List<FoodLog> logs) async {
@@ -76,6 +82,7 @@ class FoodLogsNotifier extends AsyncNotifier<List<FoodLog>> {
     }
     ref.invalidateSelf();
     ref.invalidate(todayFoodLogsProvider);
+    ref.invalidate(weeklyFoodLogsProvider);
   }
 
   Future<void> updateLog(FoodLog log) async {
@@ -83,6 +90,7 @@ class FoodLogsNotifier extends AsyncNotifier<List<FoodLog>> {
     await db.updateFoodLog(log);
     ref.invalidateSelf();
     ref.invalidate(todayFoodLogsProvider);
+    ref.invalidate(weeklyFoodLogsProvider);
   }
 
   Future<void> deleteLog(int id) async {
@@ -90,12 +98,23 @@ class FoodLogsNotifier extends AsyncNotifier<List<FoodLog>> {
     await db.deleteFoodLog(id);
     ref.invalidateSelf();
     ref.invalidate(todayFoodLogsProvider);
+    ref.invalidate(weeklyFoodLogsProvider);
   }
 }
 
 final todayFoodLogsProvider = FutureProvider<List<FoodLog>>((ref) async {
   final db = ref.watch(databaseProvider);
   return db.getFoodLogsForDate(VitalFormatters.dateKey(DateTime.now()));
+});
+
+/// Previous 7 completed calendar days (Yesterday back 7 days, excluding Today).
+final weeklyFoodLogsProvider = FutureProvider<List<FoodLog>>((ref) async {
+  final db = ref.watch(databaseProvider);
+  final now = DateTime.now();
+  final today = DateTime(now.year, now.month, now.day);
+  final start = VitalFormatters.dateKey(today.subtract(const Duration(days: 7)));
+  final end = VitalFormatters.dateKey(today.subtract(const Duration(days: 1)));
+  return db.getFoodLogsForDateRange(start, end);
 });
 
 // ---- Fasting ----
@@ -261,6 +280,7 @@ void invalidateAllAppProviders(WidgetRef ref) {
   ref.invalidate(settingsProvider);
   ref.invalidate(foodLogsProvider);
   ref.invalidate(todayFoodLogsProvider);
+  ref.invalidate(weeklyFoodLogsProvider);
   ref.invalidate(fastSessionsProvider);
   ref.invalidate(workoutsProvider);
   ref.invalidate(workoutLogsProvider);

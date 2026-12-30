@@ -29,7 +29,17 @@ class _VitalLogAppState extends ConsumerState<VitalLogApp>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    Future.microtask(_triggerAutoBackup);
+    Future.microtask(() async {
+      await _triggerAutoBackup();
+      await _syncWeighInReminder();
+    });
+  }
+
+  Future<void> _syncWeighInReminder() async {
+    try {
+      final settings = await ref.read(settingsProvider.future);
+      await ref.read(weighInReminderServiceProvider).syncSchedule(settings);
+    } catch (_) {}
   }
 
   @override
