@@ -38,7 +38,7 @@ void main() {
     expect(find.text('Food'), findsOneWidget);
     expect(find.text('Fasting'), findsOneWidget);
     expect(find.text('Timer'), findsOneWidget);
-    expect(find.text('Weight'), findsOneWidget);
+    expect(find.text('Tracking'), findsOneWidget);
 
     await tester.scrollUntilVisible(
       find.text('This Week'),
@@ -58,6 +58,11 @@ void main() {
       200,
     );
     expect(find.text('Made by Big Boy'), findsOneWidget);
+
+    await tester.tap(find.text('Tracking'));
+    await tester.pumpAndSettle();
+    expect(find.text('Weight & Body'), findsOneWidget);
+    expect(find.text('Meds'), findsOneWidget);
 
     await tester.tap(find.text('Timer'));
     await tester.pumpAndSettle();

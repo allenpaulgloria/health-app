@@ -5,15 +5,23 @@ import 'package:timezone/data/latest_all.dart' as tz_data;
 import 'package:timezone/timezone.dart' as tz;
 import '../data/models/models.dart';
 
-/// Schedules a repeating weekly Android push notification reminding the user
-/// to record their weigh-in on a chosen weekday and time.
+/// Unified Android local notification scheduler for:
+/// - Weekly Weigh-In Reminder (ID 1001)
+/// - Per-Item Medications & Supplements Reminders (ID 2000 + medItem.id)
 class WeighInReminderService {
   static const int reminderNotificationId = 1001;
   static const int testNotificationId = 1002;
-  static const String _channelId = 'bigboy_weekly_weigh_in';
-  static const String _channelName = 'Weekly Weigh-In Reminder';
-  static const String _channelDesc =
+  static const int medNotificationIdOffset = 2000;
+
+  static const String _weighInChannelId = 'bigboy_weekly_weigh_in';
+  static const String _weighInChannelName = 'Weekly Weigh-In Reminder';
+  static const String _weighInChannelDesc =
       'Weekly reminder to step on the scale and log your weight in Big Boy.';
+
+  static const String _medsChannelId = 'bigboy_meds_reminders';
+  static const String _medsChannelName = 'Meds & Supplements Reminders';
+  static const String _medsChannelDesc =
+      'Scheduled reminders for your medications and supplements in Big Boy.';
 
   final FlutterLocalNotificationsPlugin _plugin =
       FlutterLocalNotificationsPlugin();
@@ -45,8 +53,6 @@ class WeighInReminderService {
     }
   }
 
-  /// Resolves the closest IANA timezone matching the device's current UTC offset
-  /// without requiring an extra native Android plugin.
   void _configureLocalTimezone() {
     final now = DateTime.now();
     final targetOffsetMs = now.timeZoneOffset.inMilliseconds;
@@ -54,7 +60,6 @@ class WeighInReminderService {
     for (final loc in tz.timeZoneDatabase.locations.values) {
       if (loc.currentTimeZone.offset == targetOffsetMs) {
         matched = loc;
-        // Prefer standard named region (not Etc/GMT) when available
         if (!loc.name.startsWith('Etc/')) break;
       }
     }
@@ -94,9 +99,9 @@ class WeighInReminderService {
       scheduled,
       const NotificationDetails(
         android: AndroidNotificationDetails(
-          _channelId,
-          _channelName,
-          channelDescription: _channelDesc,
+          _weighInChannelId,
+          _weighInChannelName,
+          channelDescription: _weighInChannelDesc,
           importance: Importance.high,
           priority: Priority.high,
         ),
@@ -104,6 +109,69 @@ class WeighInReminderService {
       androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
       matchDateTimeComponents: DateTimeComponents.dayOfWeekAndTime,
     );
+  }
+
+  Future<void> syncMedReminders(List<MedItem> items) async {
+    if (kIsWeb || !Platform.isAndroid) return;
+    await initialize();
+    if (!_initialized) return;
+
+    // Cancel any pending med notifications that are no longer active/present
+    final pending = await _plugin.pendingNotificationRequests();
+    final activeIds = items
+        .where((m) => m.id != null && m.reminderEnabled)
+        .map((m) => medNotificationIdOffset + m.id!)
+        .toSet();
+
+    for (final req in pending) {
+      if (req.id >= medNotificationIdOffset && !activeIds.contains(req.id)) {
+        await _plugin.cancel(req.id);
+      }
+    }
+
+    for (final item in items) {
+      if (item.id == null || !item.reminderEnabled) continue;
+      final notifId = medNotificationIdOffset + item.id!;
+      final isWeekly = item.cadence == MedCadence.weekly;
+      final scheduled = isWeekly
+          ? nextInstanceOfWeekdayTime(
+              weekday: item.reminderWeekday,
+              hour: item.reminderHour,
+              minute: item.reminderMinute,
+            )
+          : nextInstanceOfDailyTime(
+              hour: item.reminderHour,
+              minute: item.reminderMinute,
+            );
+
+      final dosagePart = item.dosage.isNotEmpty ? ' (${item.dosage})' : '';
+      await _plugin.zonedSchedule(
+        notifId,
+        '${item.category.label} Reminder',
+        'Time to take ${item.name}$dosagePart',
+        scheduled,
+        const NotificationDetails(
+          android: AndroidNotificationDetails(
+            _medsChannelId,
+            _medsChannelName,
+            channelDescription: _medsChannelDesc,
+            importance: Importance.high,
+            priority: Priority.high,
+          ),
+        ),
+        androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
+        matchDateTimeComponents: isWeekly
+            ? DateTimeComponents.dayOfWeekAndTime
+            : DateTimeComponents.time,
+      );
+    }
+  }
+
+  Future<void> cancelMedReminder(int medItemId) async {
+    if (kIsWeb || !Platform.isAndroid) return;
+    await initialize();
+    if (!_initialized) return;
+    await _plugin.cancel(medNotificationIdOffset + medItemId);
   }
 
   Future<void> sendTestNotification() async {
@@ -116,13 +184,13 @@ class WeighInReminderService {
     }
     await _plugin.show(
       testNotificationId,
-      'Big Boy • Weigh-In Reminder Test',
-      'Weekly weigh-in notifications are active and working!',
+      'Big Boy • Reminder Test',
+      'Notifications are active and working for Weigh-Ins and Meds!',
       const NotificationDetails(
         android: AndroidNotificationDetails(
-          _channelId,
-          _channelName,
-          channelDescription: _channelDesc,
+          _weighInChannelId,
+          _weighInChannelName,
+          channelDescription: _weighInChannelDesc,
           importance: Importance.high,
           priority: Priority.high,
         ),
@@ -146,6 +214,26 @@ class WeighInReminderService {
       minute,
     );
     while (scheduled.weekday != weekday || !scheduled.isAfter(current)) {
+      scheduled = scheduled.add(const Duration(days: 1));
+    }
+    return scheduled;
+  }
+
+  static tz.TZDateTime nextInstanceOfDailyTime({
+    required int hour,
+    required int minute,
+    tz.TZDateTime? now,
+  }) {
+    final current = now ?? tz.TZDateTime.now(tz.local);
+    var scheduled = tz.TZDateTime(
+      tz.local,
+      current.year,
+      current.month,
+      current.day,
+      hour,
+      minute,
+    );
+    if (!scheduled.isAfter(current)) {
       scheduled = scheduled.add(const Duration(days: 1));
     }
     return scheduled;

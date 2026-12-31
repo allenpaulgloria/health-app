@@ -2,6 +2,45 @@ import 'package:flutter/material.dart';
 
 enum WeightUnit { kg, lbs }
 
+enum MeasurementUnit {
+  cm('cm'),
+  inches('in');
+
+  const MeasurementUnit(this.label);
+  final String label;
+}
+
+enum MedCategory {
+  medication('Medication'),
+  supplement('Supplement');
+
+  const MedCategory(this.label);
+  final String label;
+
+  static MedCategory fromKey(String key) {
+    return MedCategory.values.firstWhere(
+      (e) => e.name == key,
+      orElse: () => MedCategory.supplement,
+    );
+  }
+}
+
+enum MedCadence {
+  daily('Daily'),
+  weekly('Weekly'),
+  asNeeded('As Needed');
+
+  const MedCadence(this.label);
+  final String label;
+
+  static MedCadence fromKey(String key) {
+    return MedCadence.values.firstWhere(
+      (e) => e.name == key,
+      orElse: () => MedCadence.daily,
+    );
+  }
+}
+
 enum MealType {
   breakfast('Breakfast'),
   lunch('Lunch'),
@@ -25,6 +64,8 @@ class AppSettings {
   final double dailyCarbs;
   final double dailyFat;
   final WeightUnit weightUnit;
+  final MeasurementUnit measurementUnit;
+  final double? heightCm;
   final double? goalWeightKg;
   final double targetWeeklyLossKg;
   final DateTime? weightPaceStartDate;
@@ -47,6 +88,8 @@ class AppSettings {
     this.dailyCarbs = 200,
     this.dailyFat = 65,
     this.weightUnit = WeightUnit.kg,
+    this.measurementUnit = MeasurementUnit.cm,
+    this.heightCm,
     this.goalWeightKg,
     this.targetWeeklyLossKg = 1.0,
     this.weightPaceStartDate,
@@ -70,6 +113,9 @@ class AppSettings {
     double? dailyCarbs,
     double? dailyFat,
     WeightUnit? weightUnit,
+    MeasurementUnit? measurementUnit,
+    double? heightCm,
+    bool clearHeightCm = false,
     double? goalWeightKg,
     bool clearGoalWeight = false,
     double? targetWeeklyLossKg,
@@ -95,6 +141,8 @@ class AppSettings {
       dailyCarbs: dailyCarbs ?? this.dailyCarbs,
       dailyFat: dailyFat ?? this.dailyFat,
       weightUnit: weightUnit ?? this.weightUnit,
+      measurementUnit: measurementUnit ?? this.measurementUnit,
+      heightCm: clearHeightCm ? null : (heightCm ?? this.heightCm),
       goalWeightKg: clearGoalWeight ? null : (goalWeightKg ?? this.goalWeightKg),
       targetWeeklyLossKg: targetWeeklyLossKg ?? this.targetWeeklyLossKg,
       weightPaceStartDate: clearWeightPaceStartDate
@@ -124,6 +172,8 @@ class AppSettings {
         'daily_carbs': dailyCarbs.toString(),
         'daily_fat': dailyFat.toString(),
         'weight_unit': weightUnit.name,
+        'measurement_unit': measurementUnit.name,
+        'height_cm': heightCm?.toString() ?? '',
         'goal_weight_kg': goalWeightKg?.toString() ?? '',
         'target_weekly_loss_kg': targetWeeklyLossKg.toString(),
         'weight_pace_start_date': weightPaceStartDate?.toIso8601String() ?? '',
@@ -154,6 +204,7 @@ class AppSettings {
     }
 
     final goalRaw = map['goal_weight_kg'];
+    final heightRaw = map['height_cm'];
     final lastBackupRaw = map['last_backup_at'];
     final paceStartRaw = map['weight_pace_start_date'];
     return AppSettings(
@@ -162,6 +213,12 @@ class AppSettings {
       dailyCarbs: double.tryParse(map['daily_carbs'] ?? '') ?? 200,
       dailyFat: double.tryParse(map['daily_fat'] ?? '') ?? 65,
       weightUnit: map['weight_unit'] == 'lbs' ? WeightUnit.lbs : WeightUnit.kg,
+      measurementUnit: map['measurement_unit'] == 'inches'
+          ? MeasurementUnit.inches
+          : MeasurementUnit.cm,
+      heightCm: (heightRaw != null && heightRaw.isNotEmpty)
+          ? double.tryParse(heightRaw)
+          : null,
       goalWeightKg:
           (goalRaw != null && goalRaw.isNotEmpty) ? double.tryParse(goalRaw) : null,
       targetWeeklyLossKg:
@@ -722,6 +779,218 @@ class WeightLog {
       id: map['id'] as int?,
       weightKg: (map['weight_kg'] as num).toDouble(),
       loggedAt: DateTime.fromMillisecondsSinceEpoch(map['logged_at'] as int),
+      note: (map['note'] as String?) ?? '',
+    );
+  }
+}
+
+class BodyFatLog {
+  final int? id;
+  final double neckCm;
+  final double waistCm;
+  final double heightCm;
+  final double bodyFatPct;
+  final DateTime loggedAt;
+  final String note;
+
+  const BodyFatLog({
+    this.id,
+    required this.neckCm,
+    required this.waistCm,
+    required this.heightCm,
+    required this.bodyFatPct,
+    required this.loggedAt,
+    this.note = '',
+  });
+
+  static double toCm(double val, MeasurementUnit unit) =>
+      unit == MeasurementUnit.inches ? val * 2.54 : val;
+
+  static double fromCm(double cm, MeasurementUnit unit) =>
+      unit == MeasurementUnit.inches ? cm / 2.54 : cm;
+
+  BodyFatLog copyWith({
+    int? id,
+    double? neckCm,
+    double? waistCm,
+    double? heightCm,
+    double? bodyFatPct,
+    DateTime? loggedAt,
+    String? note,
+  }) {
+    return BodyFatLog(
+      id: id ?? this.id,
+      neckCm: neckCm ?? this.neckCm,
+      waistCm: waistCm ?? this.waistCm,
+      heightCm: heightCm ?? this.heightCm,
+      bodyFatPct: bodyFatPct ?? this.bodyFatPct,
+      loggedAt: loggedAt ?? this.loggedAt,
+      note: note ?? this.note,
+    );
+  }
+
+  Map<String, Object?> toMap() => {
+        if (id != null) 'id': id,
+        'neck_cm': neckCm,
+        'waist_cm': waistCm,
+        'height_cm': heightCm,
+        'body_fat_pct': bodyFatPct,
+        'logged_at': loggedAt.millisecondsSinceEpoch,
+        'note': note,
+      };
+
+  static BodyFatLog fromMap(Map<String, Object?> map) {
+    return BodyFatLog(
+      id: map['id'] as int?,
+      neckCm: (map['neck_cm'] as num).toDouble(),
+      waistCm: (map['waist_cm'] as num).toDouble(),
+      heightCm: (map['height_cm'] as num).toDouble(),
+      bodyFatPct: (map['body_fat_pct'] as num).toDouble(),
+      loggedAt: DateTime.fromMillisecondsSinceEpoch(map['logged_at'] as int),
+      note: (map['note'] as String?) ?? '',
+    );
+  }
+}
+
+class MedItem {
+  final int? id;
+  final String name;
+  final String dosage;
+  final MedCategory category;
+  final MedCadence cadence;
+  final bool reminderEnabled;
+  final int reminderWeekday; // 1 = Mon ... 7 = Sun (used when cadence == weekly)
+  final int reminderHour;
+  final int reminderMinute;
+  final String note;
+  final DateTime createdAt;
+
+  const MedItem({
+    this.id,
+    required this.name,
+    this.dosage = '',
+    this.category = MedCategory.supplement,
+    this.cadence = MedCadence.daily,
+    this.reminderEnabled = false,
+    this.reminderWeekday = DateTime.sunday,
+    this.reminderHour = 8,
+    this.reminderMinute = 0,
+    this.note = '',
+    required this.createdAt,
+  });
+
+  MedItem copyWith({
+    int? id,
+    String? name,
+    String? dosage,
+    MedCategory? category,
+    MedCadence? cadence,
+    bool? reminderEnabled,
+    int? reminderWeekday,
+    int? reminderHour,
+    int? reminderMinute,
+    String? note,
+    DateTime? createdAt,
+  }) {
+    return MedItem(
+      id: id ?? this.id,
+      name: name ?? this.name,
+      dosage: dosage ?? this.dosage,
+      category: category ?? this.category,
+      cadence: cadence ?? this.cadence,
+      reminderEnabled: reminderEnabled ?? this.reminderEnabled,
+      reminderWeekday: reminderWeekday ?? this.reminderWeekday,
+      reminderHour: reminderHour ?? this.reminderHour,
+      reminderMinute: reminderMinute ?? this.reminderMinute,
+      note: note ?? this.note,
+      createdAt: createdAt ?? this.createdAt,
+    );
+  }
+
+  Map<String, Object?> toMap() => {
+        if (id != null) 'id': id,
+        'name': name,
+        'dosage': dosage,
+        'category': category.name,
+        'cadence': cadence.name,
+        'reminder_enabled': reminderEnabled ? 1 : 0,
+        'reminder_weekday': reminderWeekday,
+        'reminder_hour': reminderHour,
+        'reminder_minute': reminderMinute,
+        'note': note,
+        'created_at': createdAt.millisecondsSinceEpoch,
+      };
+
+  static MedItem fromMap(Map<String, Object?> map) {
+    return MedItem(
+      id: map['id'] as int?,
+      name: (map['name'] as String?) ?? '',
+      dosage: (map['dosage'] as String?) ?? '',
+      category: MedCategory.fromKey((map['category'] as String?) ?? 'supplement'),
+      cadence: MedCadence.fromKey((map['cadence'] as String?) ?? 'daily'),
+      reminderEnabled: (map['reminder_enabled'] as int?) == 1,
+      reminderWeekday: ((map['reminder_weekday'] as int?) ?? DateTime.sunday).clamp(1, 7),
+      reminderHour: ((map['reminder_hour'] as int?) ?? 8).clamp(0, 23),
+      reminderMinute: ((map['reminder_minute'] as int?) ?? 0).clamp(0, 59),
+      note: (map['note'] as String?) ?? '',
+      createdAt: DateTime.fromMillisecondsSinceEpoch(
+        (map['created_at'] as int?) ?? DateTime.now().millisecondsSinceEpoch,
+      ),
+    );
+  }
+}
+
+class MedLog {
+  final int? id;
+  final int? medItemId;
+  final String medName;
+  final String dosage;
+  final DateTime takenAt;
+  final String note;
+
+  const MedLog({
+    this.id,
+    this.medItemId,
+    required this.medName,
+    this.dosage = '',
+    required this.takenAt,
+    this.note = '',
+  });
+
+  MedLog copyWith({
+    int? id,
+    int? medItemId,
+    String? medName,
+    String? dosage,
+    DateTime? takenAt,
+    String? note,
+  }) {
+    return MedLog(
+      id: id ?? this.id,
+      medItemId: medItemId ?? this.medItemId,
+      medName: medName ?? this.medName,
+      dosage: dosage ?? this.dosage,
+      takenAt: takenAt ?? this.takenAt,
+      note: note ?? this.note,
+    );
+  }
+
+  Map<String, Object?> toMap() => {
+        if (id != null) 'id': id,
+        'med_item_id': medItemId,
+        'med_name': medName,
+        'dosage': dosage,
+        'taken_at': takenAt.millisecondsSinceEpoch,
+        'note': note,
+      };
+
+  static MedLog fromMap(Map<String, Object?> map) {
+    return MedLog(
+      id: map['id'] as int?,
+      medItemId: map['med_item_id'] as int?,
+      medName: (map['med_name'] as String?) ?? '',
+      dosage: (map['dosage'] as String?) ?? '',
+      takenAt: DateTime.fromMillisecondsSinceEpoch(map['taken_at'] as int),
       note: (map['note'] as String?) ?? '',
     );
   }

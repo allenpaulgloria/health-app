@@ -7,7 +7,7 @@ import 'features/dashboard/dashboard_screen.dart';
 import 'features/fasting/fasting_screen.dart';
 import 'features/food/food_screen.dart';
 import 'features/timer/timer_screen.dart';
-import 'features/weight/weight_screen.dart';
+import 'features/tracking/tracking_screen.dart';
 import 'providers/app_providers.dart';
 
 Future<void> main() async {
@@ -38,7 +38,10 @@ class _VitalLogAppState extends ConsumerState<VitalLogApp>
   Future<void> _syncWeighInReminder() async {
     try {
       final settings = await ref.read(settingsProvider.future);
-      await ref.read(weighInReminderServiceProvider).syncSchedule(settings);
+      final meds = await ref.read(medItemsProvider.future);
+      final svc = ref.read(weighInReminderServiceProvider);
+      await svc.syncSchedule(settings);
+      await svc.syncMedReminders(meds);
     } catch (_) {}
   }
 
@@ -110,7 +113,7 @@ class VitalLogShell extends ConsumerWidget {
     FoodScreen(),
     FastingScreen(),
     TimerScreen(),
-    WeightScreen(),
+    TrackingScreen(),
   ];
 
   @override
@@ -148,9 +151,9 @@ class VitalLogShell extends ConsumerWidget {
             label: 'Timer',
           ),
           NavigationDestination(
-            icon: Icon(Icons.monitor_weight_outlined),
-            selectedIcon: Icon(Icons.monitor_weight_rounded),
-            label: 'Weight',
+            icon: Icon(Icons.track_changes_outlined),
+            selectedIcon: Icon(Icons.track_changes_rounded),
+            label: 'Tracking',
           ),
         ],
       ),

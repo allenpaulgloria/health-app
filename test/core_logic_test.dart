@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:health_app/core/utils/formatters.dart';
+import 'package:health_app/core/utils/navy_body_fat.dart';
 import 'package:health_app/core/utils/weekly_analytics.dart';
 import 'package:health_app/data/db/app_database.dart';
 import 'package:health_app/data/models/models.dart';
@@ -514,6 +515,103 @@ void main() {
       expect(nextSun.month, 1);
       expect(nextSun.day, 3);
       expect(nextSun.hour, 8);
+
+      final nextDaily = WeighInReminderService.nextInstanceOfDailyTime(
+        hour: 9,
+        minute: 30,
+        now: tz.TZDateTime(tz.UTC, 2026, 12, 30, 12, 0),
+      );
+      expect(nextDaily.day, 31);
+      expect(nextDaily.hour, 9);
+      expect(nextDaily.minute, 30);
+    });
+
+    test('NavyBodyFatCalculator computes male body fat %, category, and lean/fat mass', () {
+      // Standard reference: height 178cm, neck 38cm, waist 90cm -> ~19.0% (Average)
+      final res = NavyBodyFatCalculator.calculateMale(
+        neckCm: 38.0,
+        waistCm: 90.0,
+        heightCm: 178.0,
+        weightKg: 80.0,
+      );
+      expect(res, isNotNull);
+      expect(res!.bodyFatPct, inInclusiveRange(17.5, 20.5));
+      expect(res.category, 'Average');
+      expect(res.fatMassKg! + res.leanMassKg!, closeTo(80.0, 0.01));
+
+      // Invalid when waist <= neck
+      expect(
+        NavyBodyFatCalculator.calculateMale(
+          neckCm: 40.0,
+          waistCm: 39.0,
+          heightCm: 178.0,
+        ),
+        isNull,
+      );
+    });
+
+    test('AppDatabase v2 persists and round-trips body_fat_logs, med_items, and med_logs', () async {
+      Future<AppDatabase> openMemDb() async {
+        return AppDatabase(
+          customOpener: () async => databaseFactoryFfi.openDatabase(
+            inMemoryDatabasePath,
+            options: OpenDatabaseOptions(
+              version: AppDatabase.schemaVersion,
+              onConfigure: (d) => d.execute('PRAGMA foreign_keys = ON'),
+              onCreate: (d, _) => AppDatabase.createSchema(d),
+            ),
+          ),
+        );
+      }
+
+      final db1 = await openMemDb();
+      await db1.upsertBodyFatLog(
+        BodyFatLog(
+          neckCm: 38,
+          waistCm: 88,
+          heightCm: 176,
+          bodyFatPct: 18.2,
+          loggedAt: DateTime(2026, 12, 31, 8),
+        ),
+      );
+      final medId = await db1.upsertMedItem(
+        MedItem(
+          name: 'Creatine',
+          dosage: '5g',
+          category: MedCategory.supplement,
+          cadence: MedCadence.daily,
+          reminderEnabled: true,
+          reminderHour: 8,
+          reminderMinute: 30,
+          createdAt: DateTime(2026, 12, 31),
+        ),
+      );
+      await db1.upsertMedLog(
+        MedLog(
+          medItemId: medId,
+          medName: 'Creatine',
+          dosage: '5g',
+          takenAt: DateTime(2026, 12, 31, 8, 35),
+        ),
+      );
+
+      final snapshot = await db1.exportFullSnapshot();
+      await db1.close();
+
+      final db2 = await openMemDb();
+      await db2.restoreFullSnapshot(snapshot);
+      final bf = await db2.getBodyFatLogs();
+      final meds = await db2.getMedItems();
+      final medLogs = await db2.getMedLogs();
+
+      expect(bf.length, 1);
+      expect(bf.first.bodyFatPct, closeTo(18.2, 0.01));
+      expect(meds.length, 1);
+      expect(meds.first.name, 'Creatine');
+      expect(meds.first.reminderEnabled, isTrue);
+      expect(medLogs.length, 1);
+      expect(medLogs.first.medName, 'Creatine');
+      await db2.close();
     });
   });
 }

@@ -163,37 +163,13 @@ Future<void> showWeightEntrySheet(
   );
 }
 
-class WeightScreen extends ConsumerStatefulWidget {
+class WeightScreen extends ConsumerWidget {
   const WeightScreen({super.key});
 
   @override
-  ConsumerState<WeightScreen> createState() => _WeightScreenState();
-}
-
-class _WeightScreenState extends ConsumerState<WeightScreen> {
-  _WeightRange _range = _WeightRange.d30;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final scheme = theme.colorScheme;
+  Widget build(BuildContext context, WidgetRef ref) {
     final settings = ref.watch(settingsProvider).valueOrNull ?? const AppSettings();
-    final logsAsync = ref.watch(weightLogsProvider);
-    final logs = logsAsync.valueOrNull ?? const <WeightLog>[];
     final unit = settings.weightUnit;
-
-    final latest = logs.isNotEmpty ? logs.first : null;
-    final delta7 = WeightAnalytics.deltaOverDays(logs, 7);
-    final delta30 = WeightAnalytics.deltaOverDays(logs, 30);
-    final allTrend = WeightAnalytics.computeMovingAverage(logs);
-
-    final filteredTrend = _range.days == null
-        ? allTrend
-        : allTrend.where((pt) {
-            final cutoff = DateTime.now().subtract(Duration(days: _range.days!));
-            return !pt.log.loggedAt.isBefore(cutoff);
-          }).toList();
-
     return Scaffold(
       appBar: AppBar(
         title: const Text('Weight'),
@@ -218,8 +194,45 @@ class _WeightScreenState extends ConsumerState<WeightScreen> {
         icon: const Icon(Icons.add_rounded),
         label: const Text('Log Weight'),
       ),
-      body: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 8, 16, 96),
+      body: const WeightBodyContent(),
+    );
+  }
+}
+
+class WeightBodyContent extends ConsumerStatefulWidget {
+  final Widget? trailingSection;
+  const WeightBodyContent({super.key, this.trailingSection});
+
+  @override
+  ConsumerState<WeightBodyContent> createState() => _WeightBodyContentState();
+}
+
+class _WeightBodyContentState extends ConsumerState<WeightBodyContent> {
+  _WeightRange _range = _WeightRange.d30;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final settings = ref.watch(settingsProvider).valueOrNull ?? const AppSettings();
+    final logsAsync = ref.watch(weightLogsProvider);
+    final logs = logsAsync.valueOrNull ?? const <WeightLog>[];
+    final unit = settings.weightUnit;
+
+    final latest = logs.isNotEmpty ? logs.first : null;
+    final delta7 = WeightAnalytics.deltaOverDays(logs, 7);
+    final delta30 = WeightAnalytics.deltaOverDays(logs, 30);
+    final allTrend = WeightAnalytics.computeMovingAverage(logs);
+
+    final filteredTrend = _range.days == null
+        ? allTrend
+        : allTrend.where((pt) {
+            final cutoff = DateTime.now().subtract(Duration(days: _range.days!));
+            return !pt.log.loggedAt.isBefore(cutoff);
+          }).toList();
+
+    return ListView(
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 96),
         children: [
           // ---- Top Stats ----
           Row(
@@ -403,9 +416,9 @@ class _WeightScreenState extends ConsumerState<WeightScreen> {
                 },
               ),
             ),
+          if (widget.trailingSection != null) widget.trailingSection!,
         ],
-      ),
-    );
+      );
   }
 }
 

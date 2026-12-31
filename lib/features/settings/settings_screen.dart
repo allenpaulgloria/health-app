@@ -8,6 +8,7 @@ import '../../services/backup_service.dart';
 import '../../services/gemini_nutrition_service.dart';
 import '../../services/weigh_in_reminder_service.dart';
 import '../timer/timer_audio_service.dart';
+import '../tracking/meds_tab.dart';
 
 class SettingsScreen extends ConsumerStatefulWidget {
   const SettingsScreen({super.key});
@@ -606,8 +607,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           ),
           const SizedBox(height: 18),
 
-          // ---- Weekly Weigh-In Reminder ----
-          _SectionTitle('Weekly Weigh-In Reminder'),
+          // ---- Notifications & Reminders ----
+          _SectionTitle('Notifications & Reminders'),
           Card(
             child: Padding(
               padding: const EdgeInsets.all(16),
@@ -616,7 +617,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 children: [
                   SwitchListTile.adaptive(
                     contentPadding: EdgeInsets.zero,
-                    title: const Text('Weekly Push Notification'),
+                    title: const Text('Weekly Weigh-In Reminder'),
                     subtitle: const Text(
                       'Remind me once a week to log my weigh-in',
                     ),
@@ -680,7 +681,95 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                       ),
                     ],
                   ),
-                  const SizedBox(height: 10),
+                  const Divider(height: 28),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Text(
+                        'Meds & Supplements Reminders',
+                        style: theme.textTheme.titleSmall?.copyWith(
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      TextButton.icon(
+                        onPressed: () => showMedItemEditorSheet(context, ref),
+                        icon: const Icon(Icons.add_rounded, size: 18),
+                        label: const Text('Add'),
+                      ),
+                    ],
+                  ),
+                  Builder(
+                    builder: (ctx) {
+                      final medItems = ref.watch(medItemsProvider).valueOrNull ??
+                          const <MedItem>[];
+                      if (medItems.isEmpty) {
+                        return Padding(
+                          padding: const EdgeInsets.only(bottom: 8),
+                          child: Text(
+                            'Add medications or supplements here or in Tracking -> Meds to set per-item reminders.',
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: scheme.onSurfaceVariant,
+                            ),
+                          ),
+                        );
+                      }
+                      return Column(
+                        children: medItems.map((item) {
+                          final timeLabel = TimeOfDay(
+                            hour: item.reminderHour,
+                            minute: item.reminderMinute,
+                          ).format(ctx);
+                          final schedLabel = item.cadence == MedCadence.weekly
+                              ? '${WeighInReminderService.weekdayLabels[item.reminderWeekday] ?? "Sunday"} • $timeLabel'
+                              : 'Daily • $timeLabel';
+                          return SwitchListTile.adaptive(
+                            contentPadding: EdgeInsets.zero,
+                            title: Text(
+                              item.dosage.isNotEmpty
+                                  ? '${item.name} (${item.dosage})'
+                                  : item.name,
+                            ),
+                            subtitle: InkWell(
+                              onTap: () => showMedItemEditorSheet(
+                                context,
+                                ref,
+                                existing: item,
+                              ),
+                              child: Text(
+                                item.reminderEnabled
+                                    ? '$schedLabel (tap to edit)'
+                                    : 'Off • Tap to configure schedule',
+                              ),
+                            ),
+                            value: item.reminderEnabled,
+                            onChanged: (v) async {
+                              if (v) {
+                                final permitted = await ref
+                                    .read(weighInReminderServiceProvider)
+                                    .requestPermissionIfNeeded();
+                                if (!permitted) {
+                                  _showSnack(
+                                    'Notification permission denied. Enable it in Android Settings.',
+                                    isError: true,
+                                  );
+                                  return;
+                                }
+                              }
+                              await ref.read(medItemsProvider.notifier).saveItem(
+                                    item.copyWith(reminderEnabled: v),
+                                  );
+                              _showSnack(
+                                v
+                                    ? 'Reminder enabled for ${item.name}'
+                                    : 'Reminder turned off for ${item.name}',
+                              );
+                            },
+                          );
+                        }).toList(),
+                      );
+                    },
+                  ),
+                  const SizedBox(height: 6),
                   Align(
                     alignment: Alignment.centerRight,
                     child: TextButton.icon(
@@ -923,7 +1012,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           const SizedBox(height: 24),
           Center(
             child: Text(
-              'Big Boy v1.4.0 • Made by Big Boy',
+              'Big Boy v1.5.0 • Made by Big Boy',
               style: theme.textTheme.labelSmall?.copyWith(
                 color: scheme.onSurfaceVariant.withValues(alpha: 0.75),
                 letterSpacing: 0.4,

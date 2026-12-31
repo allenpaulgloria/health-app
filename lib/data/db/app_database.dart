@@ -5,7 +5,7 @@ import 'package:sqflite/sqflite.dart';
 import '../models/models.dart';
 
 class AppDatabase {
-  static const int schemaVersion = 1;
+  static const int schemaVersion = 2;
   static const String dbFileName = 'vitallog.db';
 
   Database? _db;
@@ -29,6 +29,7 @@ class AppDatabase {
         await db.execute('PRAGMA foreign_keys = ON');
       },
       onCreate: _onCreate,
+      onUpgrade: _onUpgrade,
     );
     return _db!;
   }
@@ -142,6 +143,62 @@ class AppDatabase {
     await db.execute(
       'CREATE INDEX idx_weight_logs_time ON weight_logs(logged_at DESC)',
     );
+
+    await createV2Tables(db);
+  }
+
+  static Future<void> createV2Tables(Database db) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS body_fat_logs (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        neck_cm REAL NOT NULL,
+        waist_cm REAL NOT NULL,
+        height_cm REAL NOT NULL,
+        body_fat_pct REAL NOT NULL,
+        logged_at INTEGER NOT NULL,
+        note TEXT NOT NULL DEFAULT ''
+      )
+    ''');
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_body_fat_logs_time ON body_fat_logs(logged_at DESC)',
+    );
+
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS med_items (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT NOT NULL,
+        dosage TEXT NOT NULL DEFAULT '',
+        category TEXT NOT NULL DEFAULT 'supplement',
+        cadence TEXT NOT NULL DEFAULT 'daily',
+        reminder_enabled INTEGER NOT NULL DEFAULT 0,
+        reminder_weekday INTEGER NOT NULL DEFAULT 7,
+        reminder_hour INTEGER NOT NULL DEFAULT 8,
+        reminder_minute INTEGER NOT NULL DEFAULT 0,
+        note TEXT NOT NULL DEFAULT '',
+        created_at INTEGER NOT NULL
+      )
+    ''');
+
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS med_logs (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        med_item_id INTEGER,
+        med_name TEXT NOT NULL,
+        dosage TEXT NOT NULL DEFAULT '',
+        taken_at INTEGER NOT NULL,
+        note TEXT NOT NULL DEFAULT '',
+        FOREIGN KEY (med_item_id) REFERENCES med_items(id) ON DELETE SET NULL
+      )
+    ''');
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_med_logs_time ON med_logs(taken_at DESC)',
+    );
+  }
+
+  Future<void> _onUpgrade(Database db, int oldVersion, int newVersion) async {
+    if (oldVersion < 2) {
+      await createV2Tables(db);
+    }
   }
 
   Future<void> _onCreate(Database db, int version) async {
@@ -602,11 +659,99 @@ class AppDatabase {
     await db.delete('weight_logs', where: 'id = ?', whereArgs: [id]);
   }
 
+  // ---- Body Fat (U.S. Navy) ----
+  Future<List<BodyFatLog>> getBodyFatLogs({int limit = 200}) async {
+    final db = await database;
+    final rows = await db.query(
+      'body_fat_logs',
+      orderBy: 'logged_at DESC',
+      limit: limit,
+    );
+    return rows.map(BodyFatLog.fromMap).toList();
+  }
+
+  Future<int> upsertBodyFatLog(BodyFatLog log) async {
+    final db = await database;
+    if (log.id != null) {
+      await db.update(
+        'body_fat_logs',
+        log.toMap(),
+        where: 'id = ?',
+        whereArgs: [log.id],
+      );
+      return log.id!;
+    }
+    return db.insert('body_fat_logs', log.toMap());
+  }
+
+  Future<void> deleteBodyFatLog(int id) async {
+    final db = await database;
+    await db.delete('body_fat_logs', where: 'id = ?', whereArgs: [id]);
+  }
+
+  // ---- Medications & Supplements ----
+  Future<List<MedItem>> getMedItems() async {
+    final db = await database;
+    final rows = await db.query(
+      'med_items',
+      orderBy: 'category ASC, name COLLATE NOCASE ASC',
+    );
+    return rows.map(MedItem.fromMap).toList();
+  }
+
+  Future<int> upsertMedItem(MedItem item) async {
+    final db = await database;
+    if (item.id != null) {
+      await db.update(
+        'med_items',
+        item.toMap(),
+        where: 'id = ?',
+        whereArgs: [item.id],
+      );
+      return item.id!;
+    }
+    return db.insert('med_items', item.toMap());
+  }
+
+  Future<void> deleteMedItem(int id) async {
+    final db = await database;
+    await db.delete('med_items', where: 'id = ?', whereArgs: [id]);
+  }
+
+  Future<List<MedLog>> getMedLogs({int limit = 500}) async {
+    final db = await database;
+    final rows = await db.query(
+      'med_logs',
+      orderBy: 'taken_at DESC',
+      limit: limit,
+    );
+    return rows.map(MedLog.fromMap).toList();
+  }
+
+  Future<int> upsertMedLog(MedLog log) async {
+    final db = await database;
+    if (log.id != null) {
+      await db.update(
+        'med_logs',
+        log.toMap(),
+        where: 'id = ?',
+        whereArgs: [log.id],
+      );
+      return log.id!;
+    }
+    return db.insert('med_logs', log.toMap());
+  }
+
+  Future<void> deleteMedLog(int id) async {
+    final db = await database;
+    await db.delete('med_logs', where: 'id = ?', whereArgs: [id]);
+  }
+
   // ---- Backup & Restore (Full Raw Data Snapshot) ----
   Future<Map<String, dynamic>> exportFullSnapshot() async {
     final db = await database;
     return {
-      'app': 'VitalLog',
+      'app': 'Big Boy',
       'schema_version': schemaVersion,
       'exported_at': DateTime.now().toUtc().toIso8601String(),
       'tables': {
@@ -618,6 +763,9 @@ class AppDatabase {
         'workout_exercises': await db.query('workout_exercises'),
         'workout_logs': await db.query('workout_logs'),
         'weight_logs': await db.query('weight_logs'),
+        'body_fat_logs': await db.query('body_fat_logs'),
+        'med_items': await db.query('med_items'),
+        'med_logs': await db.query('med_logs'),
       },
     };
   }
@@ -625,7 +773,7 @@ class AppDatabase {
   Future<void> restoreFullSnapshot(Map<String, dynamic> snapshot) async {
     final tables = snapshot['tables'];
     if (tables is! Map<String, dynamic>) {
-      throw const FormatException('Invalid VitalLog backup file: missing tables.');
+      throw const FormatException('Invalid backup file: missing tables.');
     }
     final db = await database;
     await db.transaction((txn) async {
@@ -637,6 +785,9 @@ class AppDatabase {
       await txn.delete('workout_exercises');
       await txn.delete('workouts');
       await txn.delete('weight_logs');
+      await txn.delete('body_fat_logs');
+      await txn.delete('med_logs');
+      await txn.delete('med_items');
       await txn.delete('user_settings');
 
       Future<void> insertRows(String table) async {
@@ -661,6 +812,9 @@ class AppDatabase {
       await insertRows('workout_exercises');
       await insertRows('workout_logs');
       await insertRows('weight_logs');
+      await insertRows('body_fat_logs');
+      await insertRows('med_items');
+      await insertRows('med_logs');
     });
   }
 

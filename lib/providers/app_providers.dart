@@ -276,6 +276,87 @@ class WeightLogsNotifier extends AsyncNotifier<List<WeightLog>> {
   }
 }
 
+// ---- Body Fat (U.S. Navy) ----
+final bodyFatLogsProvider =
+    AsyncNotifierProvider<BodyFatLogsNotifier, List<BodyFatLog>>(
+  BodyFatLogsNotifier.new,
+);
+
+class BodyFatLogsNotifier extends AsyncNotifier<List<BodyFatLog>> {
+  @override
+  Future<List<BodyFatLog>> build() async {
+    final db = ref.watch(databaseProvider);
+    return db.getBodyFatLogs();
+  }
+
+  Future<void> saveLog(BodyFatLog log) async {
+    final db = ref.read(databaseProvider);
+    await db.upsertBodyFatLog(log);
+    ref.invalidateSelf();
+  }
+
+  Future<void> deleteLog(int id) async {
+    final db = ref.read(databaseProvider);
+    await db.deleteBodyFatLog(id);
+    ref.invalidateSelf();
+  }
+}
+
+// ---- Medications & Supplements ----
+final medItemsProvider =
+    AsyncNotifierProvider<MedItemsNotifier, List<MedItem>>(
+  MedItemsNotifier.new,
+);
+
+class MedItemsNotifier extends AsyncNotifier<List<MedItem>> {
+  @override
+  Future<List<MedItem>> build() async {
+    final db = ref.watch(databaseProvider);
+    return db.getMedItems();
+  }
+
+  Future<int> saveItem(MedItem item) async {
+    final db = ref.read(databaseProvider);
+    final id = await db.upsertMedItem(item);
+    final updated = await db.getMedItems();
+    state = AsyncData(updated);
+    await ref.read(weighInReminderServiceProvider).syncMedReminders(updated);
+    return id;
+  }
+
+  Future<void> deleteItem(int id) async {
+    final db = ref.read(databaseProvider);
+    await db.deleteMedItem(id);
+    await ref.read(weighInReminderServiceProvider).cancelMedReminder(id);
+    ref.invalidateSelf();
+  }
+}
+
+final medLogsProvider =
+    AsyncNotifierProvider<MedLogsNotifier, List<MedLog>>(
+  MedLogsNotifier.new,
+);
+
+class MedLogsNotifier extends AsyncNotifier<List<MedLog>> {
+  @override
+  Future<List<MedLog>> build() async {
+    final db = ref.watch(databaseProvider);
+    return db.getMedLogs();
+  }
+
+  Future<void> saveLog(MedLog log) async {
+    final db = ref.read(databaseProvider);
+    await db.upsertMedLog(log);
+    ref.invalidateSelf();
+  }
+
+  Future<void> deleteLog(int id) async {
+    final db = ref.read(databaseProvider);
+    await db.deleteMedLog(id);
+    ref.invalidateSelf();
+  }
+}
+
 void invalidateAllAppProviders(WidgetRef ref) {
   ref.invalidate(settingsProvider);
   ref.invalidate(foodLogsProvider);
@@ -285,4 +366,7 @@ void invalidateAllAppProviders(WidgetRef ref) {
   ref.invalidate(workoutsProvider);
   ref.invalidate(workoutLogsProvider);
   ref.invalidate(weightLogsProvider);
+  ref.invalidate(bodyFatLogsProvider);
+  ref.invalidate(medItemsProvider);
+  ref.invalidate(medLogsProvider);
 }

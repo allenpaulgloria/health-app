@@ -1,7 +1,7 @@
 name: health_app
 description: "Big Boy — All-in-one offline-first health tracker for macros, intermittent fasting, named-exercise interval workouts, and weight, with Google Drive backup."
 publish_to: 'none'
-version: 1.4.0+5
+version: 1.5.0+6
 
 environment:
   sdk: ^3.11.0
@@ -20,7 +20,8 @@ dependencies:
   intl: ^0.20.3
   fl_chart: ^0.71.0
   image_picker: ^1.1.2
-  mobile_scanner: ^6.0.7
+  mobile_scanner: ^7.0.0
+  permission_handler: ^12.0.0
   audioplayers: ^6.4.0
   flutter_tts: ^4.2.2
   wakelock_plus: ^1.2.10
