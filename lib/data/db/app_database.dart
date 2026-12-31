@@ -389,6 +389,7 @@ class AppDatabase {
         {
           'name': item.name.trim(),
           'brand': item.brand,
+          if (item.barcode != null) 'barcode': item.barcode,
           'serving_size': item.servingSize,
           'serving_unit': item.servingUnit,
           'calories': item.calories,

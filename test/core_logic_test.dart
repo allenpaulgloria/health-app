@@ -6,6 +6,7 @@ import 'package:health_app/data/db/app_database.dart';
 import 'package:health_app/data/models/models.dart';
 import 'package:health_app/features/timer/interval_timer_engine.dart';
 import 'package:health_app/services/gemini_nutrition_service.dart';
+import 'package:health_app/services/open_food_facts_service.dart';
 import 'package:health_app/services/weigh_in_reminder_service.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:timezone/data/latest_all.dart' as tz_data;
@@ -612,6 +613,43 @@ void main() {
       expect(medLogs.length, 1);
       expect(medLogs.first.medName, 'Creatine');
       await db2.close();
+    });
+
+    test('OpenFoodFactsService parses kJ, scaled serving_quantity, and detects empty nutriments', () {
+      // Partial serving kcal + 100g macros + serving_quantity=50g
+      final partial = OpenFoodFactsService.parseProductJson('12345', {
+        'status': 1,
+        'product': {
+          'product_name': 'Protein Oats',
+          'brands': 'Acme',
+          'serving_size': '50 g',
+          'serving_quantity': 50,
+          'nutriments': {
+            'energy-kj_100g': 1673.6, // ~400 kcal per 100g -> 200 kcal per 50g
+            'proteins_100g': 20, // -> 10g per 50g
+            'carbohydrates_100g': 60, // -> 30g per 50g
+            'fat_100g': 8, // -> 4g per 50g
+          },
+        },
+      });
+      expect(partial, isNotNull);
+      expect(OpenFoodFactsService.hasNutritionData(partial!), isTrue);
+      expect(partial.calories, closeTo(200.0, 0.5));
+      expect(partial.protein, closeTo(10.0, 0.1));
+      expect(partial.carbs, closeTo(30.0, 0.1));
+      expect(partial.fat, closeTo(4.0, 0.1));
+
+      // Product exists in Open Food Facts without any nutriments entered yet
+      final empty = OpenFoodFactsService.parseProductJson('99999', {
+        'status': 1,
+        'product': {
+          'product_name': 'Local Snack',
+          'brands': 'LocalBrand',
+          'nutriments': {},
+        },
+      });
+      expect(empty, isNotNull);
+      expect(OpenFoodFactsService.hasNutritionData(empty!), isFalse);
     });
   });
 }

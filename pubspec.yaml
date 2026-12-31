@@ -1,7 +1,7 @@
 name: health_app
 description: "Big Boy — All-in-one offline-first health tracker for macros, intermittent fasting, named-exercise interval workouts, and weight, with Google Drive backup."
 publish_to: 'none'
-version: 1.5.0+6
+version: 1.5.1+7
 
 environment:
   sdk: ^3.11.0

@@ -29,8 +29,9 @@ Future<void> showMedItemEditorSheet(
     context: context,
     isScrollControlled: true,
     showDragHandle: true,
-    builder: (ctx) => StatefulBuilder(
-      builder: (ctx, setModalState) {
+    builder: (ctx) => Consumer(
+      builder: (ctx, modalRef, _) => StatefulBuilder(
+        builder: (ctx, setModalState) {
         final theme = Theme.of(ctx);
         return Padding(
           padding: EdgeInsets.fromLTRB(
@@ -116,21 +117,30 @@ Future<void> showMedItemEditorSheet(
                   value: reminderEnabled,
                   onChanged: (v) async {
                     if (v) {
-                      final permitted = await ref
-                          .read(weighInReminderServiceProvider)
-                          .requestPermissionIfNeeded();
-                      if (!permitted && context.mounted) {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(
-                            content: Text(
-                              'Enable notifications in Android Settings to use reminders.',
-                            ),
-                          ),
-                        );
-                        return;
+                      try {
+                        final permitted = await modalRef
+                            .read(weighInReminderServiceProvider)
+                            .requestPermissionIfNeeded();
+                        if (!ctx.mounted) return;
+                        if (!permitted) {
+                          if (context.mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(
+                                content: Text(
+                                  'Enable notifications in Android Settings to use reminders.',
+                                ),
+                              ),
+                            );
+                          }
+                          return;
+                        }
+                      } catch (_) {
+                        // Allow toggling cleanly on non-Android/test platforms
                       }
                     }
-                    setModalState(() => reminderEnabled = v);
+                    if (ctx.mounted) {
+                      setModalState(() => reminderEnabled = v);
+                    }
                   },
                 ),
                 if (reminderEnabled) ...[
@@ -208,7 +218,7 @@ Future<void> showMedItemEditorSheet(
                         );
                         return;
                       }
-                      await ref.read(medItemsProvider.notifier).saveItem(
+                      await modalRef.read(medItemsProvider.notifier).saveItem(
                             MedItem(
                               id: existing?.id,
                               name: name,
@@ -233,6 +243,7 @@ Future<void> showMedItemEditorSheet(
           ),
         );
       },
+      ),
     ),
   );
 }
@@ -250,8 +261,9 @@ Future<void> _showLogMedDateSheet(
     context: context,
     isScrollControlled: true,
     showDragHandle: true,
-    builder: (ctx) => StatefulBuilder(
-      builder: (ctx, setModalState) {
+    builder: (ctx) => Consumer(
+      builder: (ctx, modalRef, _) => StatefulBuilder(
+        builder: (ctx, setModalState) {
         return Padding(
           padding: EdgeInsets.fromLTRB(
             20,
@@ -346,7 +358,7 @@ Future<void> _showLogMedDateSheet(
                 width: double.infinity,
                 child: FilledButton(
                   onPressed: () async {
-                    await ref.read(medLogsProvider.notifier).saveLog(
+                    await modalRef.read(medLogsProvider.notifier).saveLog(
                           MedLog(
                             id: existingLog?.id,
                             medItemId: item.id,
@@ -365,6 +377,7 @@ Future<void> _showLogMedDateSheet(
           ),
         );
       },
+      ),
     ),
   );
 }
@@ -394,9 +407,9 @@ class _MedsTabState extends ConsumerState<MedsTab> {
       isScrollControlled: true,
       showDragHandle: true,
       builder: (ctx) => Consumer(
-        builder: (ctx, ref, _) {
+        builder: (ctx, sheetRef, _) {
           final allLogs =
-              ref.watch(medLogsProvider).valueOrNull ?? const <MedLog>[];
+              sheetRef.watch(medLogsProvider).valueOrNull ?? const <MedLog>[];
           final itemLogs = allLogs
               .where(
                 (l) =>

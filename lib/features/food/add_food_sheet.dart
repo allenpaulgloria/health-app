@@ -6,6 +6,7 @@ import '../../core/utils/formatters.dart';
 import '../../data/models/models.dart';
 import '../../providers/app_providers.dart';
 import '../../services/gemini_nutrition_service.dart';
+import '../../services/open_food_facts_service.dart';
 import '../settings/settings_screen.dart';
 import 'barcode_scanner_screen.dart';
 
@@ -50,6 +51,8 @@ class _AddFoodScreenState extends ConsumerState<AddFoodScreen>
   bool _barcodeLoading = false;
   String? _barcodeError;
   FoodItem? _barcodeMatch;
+  String? _pendingCustomBarcode;
+  String? _pendingAiBarcode;
 
   // Custom Food state
   final _customNameCtrl = TextEditingController();
@@ -369,6 +372,7 @@ class _AddFoodScreenState extends ConsumerState<AddFoodScreen>
           FoodItem(
             name: est.name,
             brand: 'AI Saved',
+            barcode: itemsToSave.length == 1 ? _pendingAiBarcode : null,
             servingUnit: est.servingUnit,
             calories: est.calories,
             protein: est.protein,
@@ -517,7 +521,7 @@ class _AddFoodScreenState extends ConsumerState<AddFoodScreen>
 
     final db = ref.read(databaseProvider);
     final cached = await db.findFoodByBarcode(code);
-    if (cached != null) {
+    if (cached != null && OpenFoodFactsService.hasNutritionData(cached)) {
       if (!mounted) return;
       setState(() {
         _barcodeMatch = cached;
@@ -537,13 +541,24 @@ class _AddFoodScreenState extends ConsumerState<AddFoodScreen>
         });
         return;
       }
-      final savedId = await db.upsertFood(fetched);
-      final saved = fetched.copyWith(id: savedId);
-      setState(() {
-        _barcodeMatch = saved;
-        _barcodeLoading = false;
-      });
-      _runSearch(_searchCtrl.text);
+      if (OpenFoodFactsService.hasNutritionData(fetched)) {
+        final savedId = await db.upsertFood(
+          cached?.id != null ? fetched.copyWith(id: cached!.id) : fetched,
+        );
+        final saved = fetched.copyWith(id: savedId);
+        setState(() {
+          _barcodeMatch = saved;
+          _barcodeLoading = false;
+        });
+        _runSearch(_searchCtrl.text);
+      } else {
+        // Product name found, but Open Food Facts has no nutrition data yet.
+        // Do not cache an empty 0-macro stub; let user snap label, estimate with AI, or enter macros.
+        setState(() {
+          _barcodeMatch = fetched;
+          _barcodeLoading = false;
+        });
+      }
     } catch (e) {
       if (!mounted) return;
       setState(() {
@@ -586,6 +601,7 @@ class _AddFoodScreenState extends ConsumerState<AddFoodScreen>
             FoodItem(
               name: name,
               brand: _customBrandCtrl.text.trim(),
+              barcode: _pendingCustomBarcode,
               servingUnit: serving,
               calories: cals,
               protein: protein,
@@ -1155,28 +1171,115 @@ class _AddFoodScreenState extends ConsumerState<AddFoodScreen>
                           ),
                         ),
                         Text(
-                          '${_barcodeMatch!.brand} • ${_barcodeMatch!.servingUnit}',
+                          [
+                            if (_barcodeMatch!.brand.isNotEmpty)
+                              _barcodeMatch!.brand,
+                            _barcodeMatch!.servingUnit,
+                          ].join(' • '),
                           style: theme.textTheme.bodySmall?.copyWith(
                             color: scheme.onSurfaceVariant,
                           ),
                         ),
                         const SizedBox(height: 10),
-                        Text(
-                          '${_barcodeMatch!.calories.round()} kcal • '
-                          'P ${_barcodeMatch!.protein.toStringAsFixed(1)}g • '
-                          'C ${_barcodeMatch!.carbs.toStringAsFixed(1)}g • '
-                          'F ${_barcodeMatch!.fat.toStringAsFixed(1)}g',
-                          style: const TextStyle(fontWeight: FontWeight.w700),
-                        ),
-                        const SizedBox(height: 14),
-                        SizedBox(
-                          width: double.infinity,
-                          child: FilledButton(
-                            onPressed: () =>
-                                _confirmAndLogFoodItem(_barcodeMatch!),
-                            child: Text('Log to ${_mealType.label}'),
+                        if (OpenFoodFactsService.hasNutritionData(
+                          _barcodeMatch!,
+                        )) ...[
+                          Text(
+                            '${_barcodeMatch!.calories.round()} kcal • '
+                            'P ${_barcodeMatch!.protein.toStringAsFixed(1)}g • '
+                            'C ${_barcodeMatch!.carbs.toStringAsFixed(1)}g • '
+                            'F ${_barcodeMatch!.fat.toStringAsFixed(1)}g',
+                            style: const TextStyle(fontWeight: FontWeight.w700),
                           ),
-                        ),
+                          const SizedBox(height: 14),
+                          SizedBox(
+                            width: double.infinity,
+                            child: FilledButton(
+                              onPressed: () =>
+                                  _confirmAndLogFoodItem(_barcodeMatch!),
+                              child: Text('Log to ${_mealType.label}'),
+                            ),
+                          ),
+                        ] else ...[
+                          Container(
+                            width: double.infinity,
+                            padding: const EdgeInsets.all(12),
+                            decoration: BoxDecoration(
+                              color: scheme.secondaryContainer
+                                  .withValues(alpha: 0.55),
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                            child: Text(
+                              'Product found in Open Food Facts, but nutrition facts have not been added by contributors yet. Snap the label, estimate with AI, or enter macros once to save it offline for this barcode.',
+                              style: theme.textTheme.bodySmall?.copyWith(
+                                color: scheme.onSecondaryContainer,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(height: 12),
+                          Row(
+                            children: [
+                              Expanded(
+                                child: FilledButton.icon(
+                                  onPressed: () {
+                                    final item = _barcodeMatch!;
+                                    _pendingAiBarcode = item.barcode;
+                                    _aiPromptCtrl.text = [
+                                      if (item.brand.isNotEmpty) item.brand,
+                                      item.name,
+                                    ].join(' ');
+                                    _tabCtrl.animateTo(1);
+                                    _estimateAiImage(
+                                      source: ImageSource.camera,
+                                      isLabel: true,
+                                    );
+                                  },
+                                  icon: const Icon(
+                                    Icons.document_scanner_outlined,
+                                    size: 18,
+                                  ),
+                                  label: const Text('Snap Label'),
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: FilledButton.tonalIcon(
+                                  onPressed: () {
+                                    final item = _barcodeMatch!;
+                                    _pendingAiBarcode = item.barcode;
+                                    final desc = [
+                                      if (item.brand.isNotEmpty) item.brand,
+                                      item.name,
+                                      '(${item.servingUnit})',
+                                    ].join(' ');
+                                    _handoffSearchToAi(desc);
+                                  },
+                                  icon: const Icon(
+                                    Icons.auto_awesome_rounded,
+                                    size: 18,
+                                  ),
+                                  label: const Text('AI Estimate'),
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 8),
+                          SizedBox(
+                            width: double.infinity,
+                            child: OutlinedButton.icon(
+                              onPressed: () {
+                                final item = _barcodeMatch!;
+                                _customNameCtrl.text = item.name;
+                                _customBrandCtrl.text = item.brand;
+                                _customServingCtrl.text = item.servingUnit;
+                                _pendingCustomBarcode = item.barcode;
+                                _tabCtrl.animateTo(3);
+                              },
+                              icon: const Icon(Icons.edit_note_rounded, size: 18),
+                              label: const Text('Enter Macros & Save Barcode'),
+                            ),
+                          ),
+                        ],
                       ],
                     ),
                   ),
