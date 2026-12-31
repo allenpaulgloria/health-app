@@ -1012,7 +1012,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           const SizedBox(height: 24),
           Center(
             child: Text(
-              'Big Boy v1.5.1 • Made by Big Boy',
+              'Big Boy v1.5.2 • Made by Big Boy',
               style: theme.textTheme.labelSmall?.copyWith(
                 color: scheme.onSurfaceVariant.withValues(alpha: 0.75),
                 letterSpacing: 0.4,

@@ -7,6 +7,33 @@ import '../../data/models/models.dart';
 import '../../providers/app_providers.dart';
 import '../../services/weigh_in_reminder_service.dart';
 
+Future<bool> _confirmDeleteMedItem(BuildContext context, MedItem item) async {
+  final confirmed = await showDialog<bool>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      title: Text('Delete ${item.name}?'),
+      content: const Text(
+        'This removes the item and cancels its reminder. Your past logged intake dates will remain in history.',
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(ctx, false),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          style: FilledButton.styleFrom(
+            backgroundColor: Theme.of(ctx).colorScheme.error,
+            foregroundColor: Theme.of(ctx).colorScheme.onError,
+          ),
+          onPressed: () => Navigator.pop(ctx, true),
+          child: const Text('Delete'),
+        ),
+      ],
+    ),
+  );
+  return confirmed == true;
+}
+
 /// Modal sheet to create or edit a customizable Medication or Supplement
 /// (including its optional per-item Daily/Weekly notification schedule).
 Future<void> showMedItemEditorSheet(
@@ -238,6 +265,30 @@ Future<void> showMedItemEditorSheet(
                     child: Text(existing == null ? 'Save Item' : 'Update Item'),
                   ),
                 ),
+                if (existing != null && existing.id != null) ...[
+                  const SizedBox(height: 10),
+                  SizedBox(
+                    width: double.infinity,
+                    child: OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: theme.colorScheme.error,
+                        side: BorderSide(
+                          color: theme.colorScheme.error.withValues(alpha: 0.5),
+                        ),
+                      ),
+                      onPressed: () async {
+                        final ok = await _confirmDeleteMedItem(ctx, existing);
+                        if (!ok) return;
+                        await modalRef
+                            .read(medItemsProvider.notifier)
+                            .deleteItem(existing.id!);
+                        if (ctx.mounted) Navigator.pop(ctx);
+                      },
+                      icon: const Icon(Icons.delete_outline_rounded, size: 18),
+                      label: const Text('Delete Item'),
+                    ),
+                  ),
+                ],
               ],
             ),
           ),
@@ -464,11 +515,12 @@ class _MedsTabState extends ConsumerState<MedsTab> {
                         icon: Icon(Icons.delete_outline_rounded,
                             color: scheme.error),
                         onPressed: () async {
-                          if (item.id != null) {
-                            await ref
-                                .read(medItemsProvider.notifier)
-                                .deleteItem(item.id!);
-                          }
+                          if (item.id == null) return;
+                          final ok = await _confirmDeleteMedItem(ctx, item);
+                          if (!ok) return;
+                          await sheetRef
+                              .read(medItemsProvider.notifier)
+                              .deleteItem(item.id!);
                           if (ctx.mounted) Navigator.pop(ctx);
                         },
                       ),
@@ -753,13 +805,6 @@ class _MedsTabState extends ConsumerState<MedsTab> {
                                 ],
                               ),
                             ),
-                            IconButton(
-                              tooltip: 'Log Custom Date',
-                              icon: const Icon(Icons.calendar_today_rounded,
-                                  size: 19),
-                              onPressed: () =>
-                                  _showLogMedDateSheet(context, ref, item),
-                            ),
                             FilledButton.tonal(
                               onPressed: () async {
                                 await ref.read(medLogsProvider.notifier).saveLog(
@@ -780,6 +825,44 @@ class _MedsTabState extends ConsumerState<MedsTab> {
                                 }
                               },
                               child: Text(takenToday ? '+1' : 'Take'),
+                            ),
+                            PopupMenuButton<String>(
+                              tooltip: 'More options',
+                              onSelected: (action) async {
+                                if (action == 'log_date') {
+                                  await _showLogMedDateSheet(
+                                      context, ref, item);
+                                } else if (action == 'edit') {
+                                  await showMedItemEditorSheet(
+                                    context,
+                                    ref,
+                                    existing: item,
+                                  );
+                                } else if (action == 'delete' &&
+                                    item.id != null) {
+                                  final ok =
+                                      await _confirmDeleteMedItem(context, item);
+                                  if (ok) {
+                                    await ref
+                                        .read(medItemsProvider.notifier)
+                                        .deleteItem(item.id!);
+                                  }
+                                }
+                              },
+                              itemBuilder: (_) => const [
+                                PopupMenuItem(
+                                  value: 'log_date',
+                                  child: Text('Log Custom Date'),
+                                ),
+                                PopupMenuItem(
+                                  value: 'edit',
+                                  child: Text('Edit'),
+                                ),
+                                PopupMenuItem(
+                                  value: 'delete',
+                                  child: Text('Delete'),
+                                ),
+                              ],
                             ),
                           ],
                         ),

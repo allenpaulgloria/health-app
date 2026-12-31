@@ -800,6 +800,10 @@ class _AddFoodScreenState extends ConsumerState<AddFoodScreen>
                                       ),
                                     ),
                                     IconButton(
+                                      visualDensity: VisualDensity.compact,
+                                      tooltip: item.isFavorite
+                                          ? 'Remove Favorite'
+                                          : 'Favorite',
                                       icon: Icon(
                                         item.isFavorite
                                             ? Icons.star_rounded
@@ -817,6 +821,52 @@ class _AddFoodScreenState extends ConsumerState<AddFoodScreen>
                                               !item.isFavorite,
                                             );
                                         _runSearch(_searchCtrl.text);
+                                      },
+                                    ),
+                                    IconButton(
+                                      visualDensity: VisualDensity.compact,
+                                      tooltip: 'Delete from library',
+                                      icon: const Icon(
+                                        Icons.delete_outline_rounded,
+                                        size: 20,
+                                      ),
+                                      onPressed: () async {
+                                        if (item.id == null) return;
+                                        final ok = await showDialog<bool>(
+                                          context: context,
+                                          builder: (ctx) => AlertDialog(
+                                            title: Text('Delete ${item.name}?'),
+                                            content: const Text(
+                                              'Removes this food from your offline library. Past meal logs will not be affected.',
+                                            ),
+                                            actions: [
+                                              TextButton(
+                                                onPressed: () =>
+                                                    Navigator.pop(ctx, false),
+                                                child: const Text('Cancel'),
+                                              ),
+                                              FilledButton(
+                                                style: FilledButton.styleFrom(
+                                                  backgroundColor: Theme.of(ctx)
+                                                      .colorScheme
+                                                      .error,
+                                                  foregroundColor: Theme.of(ctx)
+                                                      .colorScheme
+                                                      .onError,
+                                                ),
+                                                onPressed: () =>
+                                                    Navigator.pop(ctx, true),
+                                                child: const Text('Delete'),
+                                              ),
+                                            ],
+                                          ),
+                                        );
+                                        if (ok == true) {
+                                          await ref
+                                              .read(databaseProvider)
+                                              .deleteFood(item.id!);
+                                          _runSearch(_searchCtrl.text);
+                                        }
                                       },
                                     ),
                                   ],

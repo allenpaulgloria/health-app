@@ -123,6 +123,31 @@ class FoodScreen extends ConsumerWidget {
                     child: const Text('Update Entry'),
                   ),
                 ),
+                if (log.id != null) ...[
+                  const SizedBox(height: 10),
+                  SizedBox(
+                    width: double.infinity,
+                    child: OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: Theme.of(ctx).colorScheme.error,
+                        side: BorderSide(
+                          color: Theme.of(ctx)
+                              .colorScheme
+                              .error
+                              .withValues(alpha: 0.5),
+                        ),
+                      ),
+                      onPressed: () async {
+                        await ref
+                            .read(foodLogsProvider.notifier)
+                            .deleteLog(log.id!);
+                        if (ctx.mounted) Navigator.pop(ctx);
+                      },
+                      icon: const Icon(Icons.delete_outline_rounded, size: 18),
+                      label: const Text('Delete Entry'),
+                    ),
+                  ),
+                ],
               ],
             ),
           );
