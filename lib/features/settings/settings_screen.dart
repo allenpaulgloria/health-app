@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
+import '../../core/theme/app_theme.dart';
 import '../../core/utils/formatters.dart';
 import '../../data/models/models.dart';
 import '../../providers/app_providers.dart';
@@ -490,6 +491,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                           decoration: const InputDecoration(
                             labelText: 'Calories (kcal)',
                           ),
+                          onChanged: (_) => setState(() {}),
                         ),
                       ),
                       const SizedBox(width: 12),
@@ -514,6 +516,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                           controller: _proteinCtrl,
                           keyboardType: TextInputType.number,
                           decoration: const InputDecoration(labelText: 'Protein (g)'),
+                          onChanged: (_) => setState(() {}),
                         ),
                       ),
                       const SizedBox(width: 10),
@@ -522,6 +525,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                           controller: _carbsCtrl,
                           keyboardType: TextInputType.number,
                           decoration: const InputDecoration(labelText: 'Carbs (g)'),
+                          onChanged: (_) => setState(() {}),
                         ),
                       ),
                       const SizedBox(width: 10),
@@ -530,9 +534,85 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                           controller: _fatCtrl,
                           keyboardType: TextInputType.number,
                           decoration: const InputDecoration(labelText: 'Fat (g)'),
+                          onChanged: (_) => setState(() {}),
                         ),
                       ),
                     ],
+                  ),
+                  const SizedBox(height: 10),
+                  Builder(
+                    builder: (ctx) {
+                      final calGoal =
+                          int.tryParse(_calCtrl.text.trim()) ??
+                              settings.dailyCalories;
+                      final p =
+                          double.tryParse(_proteinCtrl.text.trim()) ??
+                              settings.dailyProtein;
+                      final c =
+                          double.tryParse(_carbsCtrl.text.trim()) ??
+                              settings.dailyCarbs;
+                      final f =
+                          double.tryParse(_fatCtrl.text.trim()) ??
+                              settings.dailyFat;
+                      final macroKcal = (p * 4 + c * 4 + f * 9).round();
+                      final diff = macroKcal - calGoal;
+                      final aligned = diff.abs() <= 25;
+                      final suggestedFat =
+                          (((calGoal - (p * 4) - (c * 4)) / 9).round())
+                              .clamp(0, 500);
+                      final statusColor =
+                          aligned ? VitalColors.phaseWork : VitalColors.carbs;
+
+                      return Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 8,
+                        ),
+                        decoration: BoxDecoration(
+                          color: statusColor.withValues(alpha: 0.12),
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        child: Row(
+                          children: [
+                            Icon(
+                              aligned
+                                  ? Icons.check_circle_outline_rounded
+                                  : Icons.info_outline_rounded,
+                              size: 16,
+                              color: statusColor,
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                aligned
+                                    ? 'Macros = $macroKcal kcal (matches target)'
+                                    : 'Macros = $macroKcal kcal (${diff.abs()} kcal ${diff < 0 ? "under" : "over"})',
+                                style: theme.textTheme.labelSmall?.copyWith(
+                                  color: statusColor,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ),
+                            if (!aligned)
+                              TextButton(
+                                style: TextButton.styleFrom(
+                                  visualDensity: VisualDensity.compact,
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 8,
+                                  ),
+                                ),
+                                onPressed: () {
+                                  setState(() {
+                                    _fatCtrl.text = suggestedFat.toString();
+                                  });
+                                },
+                                child: Text('Set Fat ${suggestedFat}g'),
+                              ),
+                          ],
+                        ),
+                      );
+                    },
                   ),
                   const SizedBox(height: 12),
                   Row(
@@ -1012,7 +1092,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           const SizedBox(height: 24),
           Center(
             child: Text(
-              'Big Boy v1.5.2 • Made by Big Boy',
+              'Big Boy v1.5.3 • Made by Big Boy',
               style: theme.textTheme.labelSmall?.copyWith(
                 color: scheme.onSurfaceVariant.withValues(alpha: 0.75),
                 letterSpacing: 0.4,

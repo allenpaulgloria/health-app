@@ -322,18 +322,20 @@ class _NutritionSummaryCard extends StatelessWidget {
               Row(
                 children: [
                   SizedBox(
-                    width: 82,
-                    height: 82,
+                    width: 90,
+                    height: 90,
                     child: Stack(
                       alignment: Alignment.center,
                       children: [
-                        CircularProgressIndicator(
-                          value: calProgress,
-                          strokeWidth: 8,
-                          strokeCap: StrokeCap.round,
-                          backgroundColor: scheme.surfaceContainerHighest,
-                          valueColor: const AlwaysStoppedAnimation(
-                            VitalColors.calories,
+                        SizedBox.expand(
+                          child: CircularProgressIndicator(
+                            value: calProgress,
+                            strokeWidth: 7.5,
+                            strokeCap: StrokeCap.round,
+                            backgroundColor: scheme.surfaceContainerHighest,
+                            valueColor: const AlwaysStoppedAnimation(
+                              VitalColors.calories,
+                            ),
                           ),
                         ),
                         Column(
@@ -343,6 +345,7 @@ class _NutritionSummaryCard extends StatelessWidget {
                               totals.calories.round().toString(),
                               style: theme.textTheme.titleMedium?.copyWith(
                                 fontWeight: FontWeight.w800,
+                                height: 1.1,
                               ),
                             ),
                             Text(

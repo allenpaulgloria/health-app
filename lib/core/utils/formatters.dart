@@ -103,21 +103,34 @@ class WeightAnalytics {
     return result;
   }
 
-  /// Delta in kg between latest log and the closest log on or before [days] ago.
+  /// Delta in kg between latest log and the closest log near [days] ago.
+  /// Returns null if no baseline weigh-in exists within a realistic window
+  /// around [days] prior to the latest weigh-in (never mislabels all-time change).
   static double? deltaOverDays(List<WeightLog> logs, int days) {
-    if (logs.length < 2) return null;
+    if (logs.length < 2 || days <= 0) return null;
     final sorted = [...logs]..sort((a, b) => a.loggedAt.compareTo(b.loggedAt));
     final latest = sorted.last;
-    final targetDate = latest.loggedAt.subtract(Duration(days: days));
-    WeightLog? baseline;
-    for (final entry in sorted) {
-      if (!entry.loggedAt.isAfter(targetDate)) {
-        baseline = entry;
+
+    final minDays = days == 7 ? 5.0 : (days * 0.75);
+    final maxDays = days == 7 ? 11.0 : (days * 1.35);
+
+    WeightLog? bestBaseline;
+    double bestDiffFromTarget = double.infinity;
+
+    for (int i = 0; i < sorted.length - 1; i++) {
+      final entry = sorted[i];
+      final ageDays =
+          latest.loggedAt.difference(entry.loggedAt).inMinutes / 1440.0;
+      if (ageDays < minDays || ageDays > maxDays) continue;
+      final diffFromTarget = (ageDays - days).abs();
+      if (diffFromTarget < bestDiffFromTarget) {
+        bestDiffFromTarget = diffFromTarget;
+        bestBaseline = entry;
       }
     }
-    baseline ??= sorted.first;
-    if (baseline == latest) return null;
-    return latest.weightKg - baseline.weightKg;
+
+    if (bestBaseline == null) return null;
+    return latest.weightKg - bestBaseline.weightKg;
   }
 }
 

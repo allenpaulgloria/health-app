@@ -79,7 +79,7 @@ void main() {
   });
 
   group('WeightAnalytics & FastingStats', () {
-    test('computes moving average and kg/lbs conversions accurately', () {
+    test('computes moving average, true 7d delta window, and kg/lbs conversions', () {
       final logs = [
         WeightLog(weightKg: 80.0, loggedAt: DateTime(2026, 1, 1)),
         WeightLog(weightKg: 79.0, loggedAt: DateTime(2026, 1, 3)),
@@ -88,7 +88,22 @@ void main() {
       final trend = WeightAnalytics.computeMovingAverage(logs);
       expect(trend.length, 3);
       expect(trend.last.movingAverageKg, closeTo(79.0, 0.001));
-      expect(WeightAnalytics.deltaOverDays(logs, 7), closeTo(-2.0, 0.001));
+      // Only 4 days span -> no true 7d baseline yet
+      expect(WeightAnalytics.deltaOverDays(logs, 7), isNull);
+
+      // Stale 56-day-old baseline must NOT be mislabeled as 7d delta
+      final staleLogs = [
+        WeightLog(weightKg: 128.0, loggedAt: DateTime(2026, 11, 1)),
+        WeightLog(weightKg: 108.0, loggedAt: DateTime(2026, 12, 27)),
+      ];
+      expect(WeightAnalytics.deltaOverDays(staleLogs, 7), isNull);
+
+      // Adding a true 7-day-later weigh-in computes exact 7d delta (-1.0 kg)
+      final trueLogs = [
+        ...staleLogs,
+        WeightLog(weightKg: 107.0, loggedAt: DateTime(2027, 1, 3)),
+      ];
+      expect(WeightAnalytics.deltaOverDays(trueLogs, 7), closeTo(-1.0, 0.001));
 
       final lbs = logs.first.displayWeight(WeightUnit.lbs);
       expect(WeightLog.toKg(lbs, WeightUnit.lbs), closeTo(80.0, 0.001));
